@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>주유일기 · 주유 기록</title>
+<meta name="description" content="두 대의 차, 주유할 때마다 금액과 리터·단가만 적어 두면 이번 달 주유비와 단가 흐름을 한눈에. 혼자 쓰는 주유일기.">
+<meta name="theme-color" content="#F2F4F6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="주유일기">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="stylesheet" href="./styles.css?v=1">
+</head>
+<body>
+<div class="app" id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-mark" src="./icon.svg" alt="" width="40" height="40">
+      <div class="brand-copy">
+        <p class="brand-sub">두 대의 차, 한 곳에</p>
+        <h1 class="brand-title">주유일기</h1>
+      </div>
+    </div>
+    <button type="button" class="icon-btn" id="moreBtn" aria-label="백업·복원 열기" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <circle cx="5" cy="12" r="1.9" fill="currentColor"/>
+        <circle cx="12" cy="12" r="1.9" fill="currentColor"/>
+        <circle cx="19" cy="12" r="1.9" fill="currentColor"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <div class="veh-tabs" id="vehicleTabs" role="tablist" aria-label="차량 선택">
+        <button type="button" role="tab" data-vehicle="all" aria-selected="true">
+          <strong>전체</strong>
+          <span class="veh-sub">2대</span>
+        </button>
+        <button type="button" role="tab" data-vehicle="bmw" aria-selected="false">
+          <strong>BMW 520d</strong>
+          <span class="fuel diesel">디젤</span>
+        </button>
+        <button type="button" role="tab" data-vehicle="coleos" aria-selected="false">
+          <strong>그랑 콜레오스</strong>
+          <span class="fuel gas">휘발유</span>
+        </button>
+      </div>
+
+      <section class="card summary" id="summaryCard" aria-label="주유 요약">
+        <div class="summary-head">
+          <span class="summary-label">이번 달 주유비</span>
+          <span class="summary-pill" id="sumPill">전체</span>
+        </div>
+        <p class="summary-amount"><strong id="sumMonth">0</strong><span>원</span></p>
+        <p class="summary-meta" id="sumMonthMeta">아직 기록이 없어요</p>
+
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-k">올해 주유비</span>
+            <strong class="stat-v" id="sumYear">0원</strong>
+          </div>
+          <div class="stat stat-price">
+            <span class="stat-k">최근 단가</span>
+            <div class="stat-price-line">
+              <strong class="stat-v" id="sumPrice">—</strong>
+              <span class="change" id="sumPriceChange" hidden></span>
+            </div>
+            <span class="stat-sub" id="sumPriceCaption">기록 없음</span>
+          </div>
+        </div>
+      </section>
+    </aside>
+
+    <main class="main">
+      <div class="filters">
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <circle cx="10.6" cy="10.6" r="6.6" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M15.6 15.6 21 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <input type="search" id="searchInput" placeholder="주유소 · 메모 검색" autocomplete="off" enterkeyhint="search" aria-label="검색">
+          <button type="button" class="search-clear" id="searchClear" aria-label="검색 지우기" hidden>×</button>
+        </div>
+        <p class="list-count" id="listCount">전체 0번</p>
+      </div>
+
+      <ul class="entries" id="entryList" aria-label="주유 기록 목록"></ul>
+
+      <div class="empty" id="emptyState" hidden>
+        <div class="empty-art" aria-hidden="true">⛽</div>
+        <p class="empty-title" id="emptyTitle">아직 주유 기록이 없어요</p>
+        <p class="empty-desc" id="emptyDesc">주유할 때마다 금액과 리터만 적어 두면<br>이번 달 주유비와 단가 흐름을 한눈에 볼 수 있어요.</p>
+        <button type="button" class="btn ghost" id="exampleBtn">예시로 먼저 둘러보기</button>
+      </div>
+    </main>
+  </div>
+</div>
+
+<button type="button" class="fab" id="addBtn"><span aria-hidden="true">＋</span> 주유 기록</button>
+
+<!-- ── 추가·수정 시트 ───────────────────────────── -->
+<div class="overlay" id="addWrap" hidden>
+  <div class="sheet sheet-full" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="addClose">닫기</button>
+      <h2 class="sheet-title" id="addTitle">주유 기록</h2>
+      <button type="button" class="sheet-text strong" id="addSave">저장</button>
+    </div>
+
+    <div class="sheet-body" id="addBody">
+      <section class="field">
+        <p class="field-label">차량</p>
+        <div class="veh-pick" id="vehicleSeg" role="tablist" aria-label="차량 선택">
+          <button type="button" role="tab" data-vehicle="bmw" aria-selected="true">
+            <strong>BMW 520d</strong>
+            <span class="fuel diesel">디젤</span>
+          </button>
+          <button type="button" role="tab" data-vehicle="coleos" aria-selected="false">
+            <strong>그랑 콜레오스</strong>
+            <span class="fuel gas">휘발유</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fDate">날짜</label>
+        <input type="date" id="fDate" class="input">
+      </section>
+
+      <section class="field">
+        <p class="field-label">주유 내용 <span class="field-aside">두 칸만 적으면 나머지는 자동 계산</span></p>
+        <div class="num-grid">
+          <div class="num-field" id="amountField">
+            <label for="fAmount">결제 금액</label>
+            <div class="input-money">
+              <input type="text" inputmode="numeric" id="fAmount" placeholder="0" autocomplete="off">
+              <span>원</span>
+            </div>
+          </div>
+          <div class="num-field" id="litersField">
+            <label for="fLiters">주유량</label>
+            <div class="input-money">
+              <input type="text" inputmode="decimal" id="fLiters" placeholder="0" autocomplete="off">
+              <span>L</span>
+            </div>
+          </div>
+          <div class="num-field span2" id="priceField">
+            <label for="fPrice">리터당 단가</label>
+            <div class="input-money">
+              <input type="text" inputmode="numeric" id="fPrice" placeholder="0" autocomplete="off">
+              <span>원/L</span>
+            </div>
+          </div>
+        </div>
+        <p class="calc" id="calcNote"></p>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fOdo">누적 주행거리 <span class="field-aside">선택</span></label>
+        <div class="input-money">
+          <input type="text" inputmode="numeric" id="fOdo" placeholder="예: 23,450" autocomplete="off">
+          <span>km</span>
+        </div>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="fStation">주유소 <span class="field-aside">선택</span></label>
+        <input id="fStation" class="input" placeholder="예: SK 셀프주유소 고양동점" autocomplete="off">
+        <div class="chip-row quick" id="stationChips" aria-label="최근 주유소"></div>
+      </section>
+
+      <section class="field">
+        <p class="field-label">사진 <span class="field-aside">최대 2장</span></p>
+        <div class="photo-grid" id="photoGrid"></div>
+        <input type="file" id="photoInput" accept="image/*" multiple hidden>
+        <p class="field-hint">주유기 화면이나 영수증을 찍어 두면 나중에 확인하기 좋아요.<br>사진을 누르면 크게 볼 수 있어요.</p>
+        <label class="field-label mt" for="fMemo">메모 <span class="field-aside">선택</span></label>
+        <textarea id="fMemo" class="input" rows="3" placeholder="예: 셀프 주유, 5만원권 결제"></textarea>
+      </section>
+
+      <p class="sheet-foot-note">이 기기에만 저장돼요. 폰을 바꾸기 전엔 꼭 백업해 주세요.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ── 상세 시트 ───────────────────────────── -->
+<div class="overlay" id="detailWrap" hidden>
+  <div class="sheet sheet-detail" role="dialog" aria-modal="true" aria-labelledby="detailName">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="detailClose">닫기</button>
+      <h2 class="sheet-title" id="detailName">주유 기록</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body" id="detailBody"></div>
+    <div class="detail-actions">
+      <button type="button" class="btn primary" id="detailEdit">수정</button>
+      <button type="button" class="btn danger-ghost" id="detailDelete">삭제</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── 사진 크게 보기 ───────────────────────────── -->
+<div class="zoom" id="zoomWrap" hidden>
+  <button type="button" class="zoom-close" id="zoomClose" aria-label="사진 닫기">×</button>
+  <img id="zoomImg" alt="첨부한 사진 크게 보기">
+</div>
+
+<!-- ── 더보기 시트 ───────────────────────────── -->
+<div class="overlay" id="moreWrap" hidden>
+  <div class="sheet sheet-small" role="dialog" aria-modal="true" aria-labelledby="moreTitle">
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="moreClose">닫기</button>
+      <h2 class="sheet-title" id="moreTitle">백업 · 복원</h2>
+      <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
+    </div>
+    <div class="sheet-body">
+      <p class="more-desc">기록과 사진을 한 파일(JSON)로 내려받아 두면, 폰을 바꾸거나 지웠을 때 그대로 되살릴 수 있어요.</p>
+      <div class="more-info" id="moreInfo"></div>
+      <button type="button" class="more-btn" id="backupBtn">
+        <span class="more-icon" aria-hidden="true">⬇️</span>
+        <span class="more-copy"><strong>백업 파일 내려받기</strong><small>사진까지 함께 저장해요</small></span>
+      </button>
+      <button type="button" class="more-btn" id="restoreBtn">
+        <span class="more-icon" aria-hidden="true">⬆️</span>
+        <span class="more-copy"><strong>백업 파일로 복원하기</strong><small>지금 기록은 백업 내용으로 바뀌어요</small></span>
+      </button>
+      <input type="file" id="restoreInput" accept=".json,application/json" hidden>
+      <div class="veh-info">
+        <p class="veh-info-title">등록된 차량</p>
+        <div class="veh-info-row"><strong>BMW 520d</strong><span class="fuel diesel">디젤</span></div>
+        <div class="veh-info-row"><strong>그랑 콜레오스</strong><span class="fuel gas">휘발유</span></div>
+      </div>
+      <p class="sheet-foot-note">실시간 공유는 없어요. 이 기기의 저장 공간에만 남습니다.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ── 확인 창 ───────────────────────────── -->
+<div class="overlay" id="confirmWrap" hidden>
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle">확인</h3>
+    <p id="confirmDesc"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="confirmCancel">취소</button>
+      <button type="button" class="btn primary" id="confirmOk">확인</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="./app.js?v=1"></script>
+</body>
+</html>

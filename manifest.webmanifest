@@ -1,0 +1,19 @@
+{
+  "name": "주유일기 · 주유 기록",
+  "short_name": "주유일기",
+  "description": "두 대의 차, 주유할 때마다 금액과 리터·단가만 적어 두면 이번 달 주유비와 단가 흐름을 한눈에. 혼자 쓰는 주유일기.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F4F6",
+  "theme_color": "#F2F4F6",
+  "lang": "ko",
+  "dir": "ltr",
+  "categories": ["lifestyle", "productivity", "utilities"],
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
