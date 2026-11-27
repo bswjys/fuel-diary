@@ -329,9 +329,9 @@ async def run():
         check("manifest 아이콘 3종", len(manifest.get("icons", [])) == 3)
         check("manifest 테마", manifest.get("theme_color") == "#F2F4F6")
         sw = await page0.evaluate("fetch('./sw.js').then(r => r.text())")
-        check("sw 캐시 이름 fuel-diary-v2", "fuel-diary-v2" in sw)
+        check("sw 캐시 이름 fuel-diary-v3", "fuel-diary-v3" in sw)
         html = await page0.evaluate("fetch('./index.html').then(r => r.text())")
-        check("index ?v=2", "styles.css?v=2" in html and "app.js?v=2" in html)
+        check("index ?v=3", "styles.css?v=3" in html and "app.js?v=3" in html)
         for asset in ["icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
                       "apple-touch-icon.png", "manifest.webmanifest"]:
             ok = await page0.evaluate(f"fetch('./{asset}').then(r => r.ok)")
