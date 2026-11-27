@@ -38,7 +38,7 @@ styles.css           토스 스타일 (모바일 우선 390px)
 app.js               기록·계산·요약·백업 로직
 sw.js                오프라인 캐시 (fuel-diary-v1)
 manifest.webmanifest PWA 설정
-icon.svg / icon-maskable.svg / icon-*.png / apple-touch-icon.png
+icon.svg / icon-square.svg / icon-maskable.svg / icon-*.png / apple-touch-icon.png
 make_icons.py        아이콘 재생성 (크로미엄 + Pillow)
 test_app.py          Playwright 자동 검증 (기능 전체 + 스크린샷)
 ```

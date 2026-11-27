@@ -15,7 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SIZE = 1024
 
 JOBS = [
-    ("icon.svg", [(512, "icon-512.png"), (192, "icon-192.png"), (180, "apple-touch-icon.png")]),
+    ("icon.svg", [(512, "icon-512.png"), (192, "icon-192.png")]),
+    ("icon-square.svg", [(180, "apple-touch-icon.png")]),
     ("icon-maskable.svg", [(512, "icon-maskable-512.png")]),
 ]
 
