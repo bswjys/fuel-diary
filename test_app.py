@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""주유일기 · 주유 기록 PWA — 자동 검증
+"""주유일기 · 주유 + 정비 기록 PWA — 자동 검증
 
     LD_LIBRARY_PATH=/workspace/.browserlibs/lib python3 test_app.py
 
@@ -12,9 +12,13 @@
   · 이번 달 / 올해 주유비, 최근 단가와 직전 주유 대비 ▲/▼ (차량별 · 전체)
   · 차량 탭 필터, 월별 묶음 목록, 주유소·메모 검색
   · 상세 · 수정 · 삭제(확인 창)
-  · JSON 백업 내려받기 / 복원(사진 포함)
-  · 390 / 1280 가로 넘침 0 · 콘솔 오류 0 · 외부 전송 0 · 오프라인 실행
+  · JSON 백업 내려받기 / 복원(사진 포함 · 정비 기록 포함 · 옛 백업 호환)
+  · ⛽ 주유 / 🔧 정비 탭, 대중적인 정비 칩(요소수는 디젤에서만), 직접 입력
+  · 정비 기록 추가·수정·삭제·차량별 필터, 항목별 마지막 정비·이번 달/올해 정비비
+  · 기존 주유 기록 100% 보존(같은 저장 키에 items + maint)
+  · 390 / 1280 가로 넘침 0 · 모달 화면 고정 · 콘솔 오류 0 · 외부 전송 0 · 오프라인 실행
   · 스크린샷 downloads/fuel_diary/01_home_390.png · 02_add_390.png · 03_detail_390.png
+    · 04_v2_maint_home_390.png · 05_v2_maint_add_390.png · 06_desktop_1280.png
 """
 import asyncio
 import base64
@@ -87,6 +91,46 @@ def year_total(entries, vehicle="all"):
 def sorted_desc(entries, vehicle="all"):
     rows = [e for e in entries if vehicle == "all" or e["vehicle"] == vehicle]
     return sorted(rows, key=lambda e: (e["date"], e["createdAt"]), reverse=True)
+
+
+def plain_date(iso):
+    d = date.fromisoformat(iso)
+    return f"{d.month}. {d.day}"
+
+
+WEEK = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def pretty_date(iso):
+    d = date.fromisoformat(iso)
+    return f"{d.month}. {d.day} ({WEEK[d.weekday()]})"
+
+
+def maint_sorted(maint, vehicle="all"):
+    rows = [e for e in maint if vehicle == "all" or e["vehicle"] == vehicle]
+    return sorted(rows, key=lambda e: (e["date"], e["createdAt"]), reverse=True)
+
+
+def maint_month_total(maint, vehicle="all"):
+    return sum(e["cost"] for e in maint
+               if (vehicle == "all" or e["vehicle"] == vehicle) and e["date"][:7] == MONTH)
+
+
+def maint_month_count(maint, vehicle="all"):
+    return len([e for e in maint
+                if (vehicle == "all" or e["vehicle"] == vehicle) and e["date"][:7] == MONTH])
+
+
+def maint_year_total(maint, vehicle="all"):
+    return sum(e["cost"] for e in maint
+               if (vehicle == "all" or e["vehicle"] == vehicle) and e["date"][:4] == YEAR)
+
+
+def key_last(maint, item, vehicle="all"):
+    for e in maint_sorted(maint, vehicle):
+        if e["item"] == item:
+            return e
+    return None
 
 
 def prev_of(entries, entry):
@@ -225,11 +269,29 @@ def build_seed(receipt_url):
     ]
 
 
-def payload_json(entries):
-    return json.dumps({"version": 1, "items": entries})
+def build_seed_maint(receipt_url):
+    return [
+        dict(id="m-bmw-oil", vehicle="bmw", item="엔진오일",
+             date=(TODAY - timedelta(days=1)).isoformat(), odo=15861, cost=89000,
+             station="BMW 코오롱 모터스", memo="1년 주기로 교체",
+             photos=[receipt_url], createdAt=100, updatedAt=100),
+        dict(id="m-coleos-tire", vehicle="coleos", item="타이어",
+             date=(TODAY - timedelta(days=30)).isoformat(), odo=12000, cost=0,
+             station="", memo="공기압점검", photos=[], createdAt=90, updatedAt=90),
+        dict(id="m-bmw-wiper", vehicle="bmw", item="와이퍼",
+             date=(TODAY - timedelta(days=60)).isoformat(), odo=14200, cost=32000,
+             station="알뜼정비소", memo="", photos=[], createdAt=80, updatedAt=80),
+        dict(id="m-bmw-oil-prev", vehicle="bmw", item="엔진오일",
+             date=(TODAY - timedelta(days=380)).isoformat(), odo=9100, cost=85000,
+             station="BMW 코오롱 모터스", memo="", photos=[], createdAt=70, updatedAt=70),
+    ]
 
 
-async def new_page(browser, width=390, height=844, seed=None, accept_downloads=True):
+def payload_json(entries, maint=None):
+    return json.dumps({"version": 2, "items": entries, "maint": maint or []})
+
+
+async def new_page(browser, width=390, height=844, seed=None, maint=None, accept_downloads=True):
     ctx = await browser.new_context(
         viewport={"width": width, "height": height},
         device_scale_factor=2 if width < 700 else 1,
@@ -244,7 +306,7 @@ async def new_page(browser, width=390, height=844, seed=None, accept_downloads=T
             if r.url.startswith("http") and "127.0.0.1" not in r.url else None)
     if seed is not None:
         await page.add_init_script(
-            "localStorage.setItem('fueldiary.v1', " + json.dumps(payload_json(seed)) + ");")
+            "localStorage.setItem('fueldiary.v1', " + json.dumps(payload_json(seed, maint)) + ");")
     else:
         await page.add_init_script("try { localStorage.clear(); } catch (e) {}")
     return ctx, page
@@ -283,6 +345,7 @@ async def run():
     photo_path = make_photo(os.path.join(FIX, "photo.png"))
     receipt_url = data_url_of(receipt_path)
     SEED = build_seed(receipt_url)
+    SEED_MAINT = build_seed_maint(receipt_url)
 
     srv, port = start_server()
     print(f"· 검증 서버 http://127.0.0.1:{port}")
@@ -329,9 +392,9 @@ async def run():
         check("manifest 아이콘 3종", len(manifest.get("icons", [])) == 3)
         check("manifest 테마", manifest.get("theme_color") == "#F2F4F6")
         sw = await page0.evaluate("fetch('./sw.js').then(r => r.text())")
-        check("sw 캐시 이름 fuel-diary-v3", "fuel-diary-v3" in sw)
+        check("sw 캐시 이름 fuel-diary-v4", "fuel-diary-v4" in sw)
         html = await page0.evaluate("fetch('./index.html').then(r => r.text())")
-        check("index ?v=3", "styles.css?v=3" in html and "app.js?v=3" in html)
+        check("index ?v=4", "styles.css?v=4" in html and "app.js?v=4" in html)
         for asset in ["icon.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png",
                       "apple-touch-icon.png", "manifest.webmanifest"]:
             ok = await page0.evaluate(f"fetch('./{asset}').then(r => r.ok)")
@@ -351,7 +414,7 @@ async def run():
 
         await page0.click("#exampleBtn")
         await page0.wait_for_timeout(400)
-        check("예시 3건 담김", await page0.locator(".entry").count() == 3,
+        check("예시 3건 담김", await page0.locator(".fuel-entry").count() == 3,
               f"{await page0.locator('.entry').count()}건")
         check("예시 담은 뒤 안내 사라짐", await page0.is_hidden("#emptyState"))
         check("예시 담은 뒤 요약", (await page0.inner_text("#sumMonth")) != "0")
@@ -359,7 +422,7 @@ async def run():
 
         # ═════════════════════════════════════════════
         print("\n[2] 입력 폼 구성 · 기본값")
-        ctx1, page1 = await new_page(browser, seed=SEED)
+        ctx1, page1 = await new_page(browser, seed=SEED, maint=SEED_MAINT)
         await goto(page1, port)
         await form_open(page1)
         check("추가 시트 열림", await page1.is_visible("#addWrap"))
@@ -506,14 +569,14 @@ async def run():
             check("저장 사진 1장", len(a["photos"]) == 1, str(len(a["photos"])))
         if added:
             check("추가한 기록이 목록에 있음",
-                  await page1.locator(f'.entry[data-id="{added[0]["id"]}"]').count() == 1)
+                  await page1.locator(f'.fuel-entry[data-id="{added[0]["id"]}"]').count() == 1)
         check("전체 탭에서 저장하면 전체 탭 유지", (await page1.inner_text("#sumPill")) == "전체",
               await page1.inner_text("#sumPill"))
         await ctx1.close()
 
         # ═════════════════════════════════════════════
         print("\n[5] 요약 카드 · 차량 탭 · 단가 등락")
-        ctx1, page1 = await new_page(browser, seed=SEED)
+        ctx1, page1 = await new_page(browser, seed=SEED, maint=SEED_MAINT)
         await goto(page1, port)
         await page1.wait_for_timeout(200)
 
@@ -542,10 +605,10 @@ async def run():
         check("BMW 최근 단가 1,540원/L", (await page1.inner_text("#sumPrice")) == "1,540원/L")
         check("BMW 등락 ▼ -20원", (await page1.inner_text("#sumPriceChange")) == "▼ -20원")
         check("BMW 요약 pill", (await page1.inner_text("#sumPill")) == "BMW 520d")
-        check("BMW 탭이면 BMW 기록만", await page1.locator('.entry[data-vehicle="coleos"]').count() == 0,
-              str(await page1.locator('.entry[data-vehicle="coleos"]').count()))
+        check("BMW 탭이면 BMW 기록만", await page1.locator('.fuel-entry[data-vehicle="coleos"]').count() == 0,
+              str(await page1.locator('.fuel-entry[data-vehicle="coleos"]').count()))
         bmw_count = len([e for e in SEED if e["vehicle"] == "bmw"])
-        check("BMW 목록 건수", await page1.locator(".entry").count() == bmw_count,
+        check("BMW 목록 건수", await page1.locator(".fuel-entry").count() == bmw_count,
               f"{await page1.locator('.entry').count()} vs {bmw_count}")
 
         await page1.click('#vehicleTabs button[data-vehicle="coleos"]')
@@ -565,7 +628,7 @@ async def run():
         print("\n[6] 목록 · 월별 묶음 · 검색")
         await page1.click('#vehicleTabs button[data-vehicle="all"]')
         await page1.wait_for_timeout(250)
-        seps = await page1.locator(".month-sep").all_inner_texts()
+        seps = await page1.locator("#entryList .month-sep").all_inner_texts()
         months = []
         for e in SEED:
             ym = e["date"][:7]
@@ -575,7 +638,7 @@ async def run():
         check("이번 달 묶음 제목", TODAY.strftime("%Y년 %-m월") in seps[0], seps[0] if seps else "")
         check("묶음에 횟수·금액", f"{month_total(SEED):,}원" in seps[0], seps[0] if seps else "")
 
-        first = await page1.inner_text('.entry[data-id="seed-bmw-today"]')
+        first = await page1.inner_text('.fuel-entry[data-id="seed-bmw-today"]')
         check("카드 차량명", "BMW 520d" in first, first)
         check("카드 유종 배지", "디젤" in first, first)
         check("카드 날짜", f"{TODAY.month}. {TODAY.day} (" in first, first)
@@ -586,21 +649,21 @@ async def run():
         check("카드 등락", "▼ -20원" in first, first)
         check("카드 누적 주행거리", "누적 23,450km" in first, first)
 
-        oldest = await page1.inner_text('.entry[data-id="seed-bmw-ly"]')
+        oldest = await page1.inner_text('.fuel-entry[data-id="seed-bmw-ly"]')
         check("첫 기록엔 등락 없음",
-              await page1.locator('.entry[data-id="seed-bmw-ly"] .change').count() == 0, oldest)
+              await page1.locator('.fuel-entry[data-id="seed-bmw-ly"] .change').count() == 0, oldest)
 
         await page1.fill("#searchInput", "SK")
         await page1.wait_for_timeout(300)
         sk_count = len([e for e in SEED if "SK" in e["station"]])
-        check("주유소 검색", await page1.locator(".entry").count() == sk_count,
+        check("주유소 검색", await page1.locator(".fuel-entry").count() == sk_count,
               f"{await page1.locator('.entry').count()} vs {sk_count}")
         check("검색 건수 표시", "검색" in (await page1.inner_text("#listCount")),
               await page1.inner_text("#listCount"))
         await page1.fill("#searchInput", "5만원권")
         await page1.wait_for_timeout(300)
-        check("메모 검색", await page1.locator(".entry").count() == 1,
-              str(await page1.locator(".entry").count()))
+        check("메모 검색", await page1.locator(".fuel-entry").count() == 1,
+              str(await page1.locator(".fuel-entry").count()))
         await page1.fill("#searchInput", "없는주유소")
         await page1.wait_for_timeout(300)
         check("검색 결과 없음 안내", await page1.is_visible("#emptyState"))
@@ -608,8 +671,8 @@ async def run():
               await page1.inner_text("#emptyTitle"))
         await page1.click("#searchClear")
         await page1.wait_for_timeout(300)
-        check("검색 지우기", await page1.locator(".entry").count() == len(SEED),
-              str(await page1.locator(".entry").count()))
+        check("검색 지우기", await page1.locator(".fuel-entry").count() == len(SEED),
+              str(await page1.locator(".fuel-entry").count()))
 
         # ═════════════════════════════════════════════
         print("\n[7] 상세 · 수정 · 삭제")
@@ -653,7 +716,7 @@ async def run():
         check("수정 저장 단가", edited["price"] == 1760, str(edited["price"]))
         check("수정해도 등록 시각 유지", edited["createdAt"] == 100, str(edited["createdAt"]))
         check("수정해도 사진 유지", len(edited["photos"]) == 1)
-        card_txt = await page1.inner_text('.entry[data-id="seed-bmw-today"]')
+        card_txt = await page1.inner_text('.fuel-entry[data-id="seed-bmw-today"]')
         check("목록에 수정 반영", "88,000원" in card_txt and "1,760원/L" in card_txt, card_txt)
         await page1.click('#vehicleTabs button[data-vehicle="all"]')
         await page1.wait_for_timeout(250)
@@ -668,15 +731,15 @@ async def run():
               await page1.inner_text("#confirmDesc"))
         await page1.click("#confirmCancel")
         await page1.wait_for_timeout(250)
-        check("취소하면 그대로", await page1.locator(".entry").count() == len(SEED),
-              str(await page1.locator(".entry").count()))
+        check("취소하면 그대로", await page1.locator(".fuel-entry").count() == len(SEED),
+              str(await page1.locator(".fuel-entry").count()))
         await page1.click("#detailDelete")
         await page1.wait_for_timeout(250)
         await page1.click("#confirmOk")
         await page1.wait_for_timeout(450)
         check("삭제 후 상세 닫힘", await page1.is_hidden("#detailWrap"))
-        check("삭제 후 목록 1건 감소", await page1.locator(".entry").count() == len(SEED) - 1,
-              str(await page1.locator(".entry").count()))
+        check("삭제 후 목록 1건 감소", await page1.locator(".fuel-entry").count() == len(SEED) - 1,
+              str(await page1.locator(".fuel-entry").count()))
         left = await page1.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).items")
         check("삭제가 저장됨", len(left) == len(SEED) - 1, str(len(left)))
         check("삭제한 기록 없음", not any(e["id"] == "seed-bmw-ly" for e in left))
@@ -687,7 +750,9 @@ async def run():
         await page1.wait_for_timeout(300)
         check("더보기 시트", await page1.is_visible("#moreWrap"))
         info = await page1.inner_text("#moreInfo")
-        check("백업 정보 표시", f"기록 {len(SEED) - 1}건" in info and "사진 1장" in info, info)
+        check("백업 정보 표시",
+              f"기록 {len(SEED) - 1}건" in info and f"정비 {len(SEED_MAINT)}건" in info
+              and "사진 2장" in info, info)
         await page1.click("#moreClose")
         await page1.wait_for_timeout(200)
         await page1.click("#moreBtn")
@@ -707,6 +772,12 @@ async def run():
             check("백업 기록 수", len(data.get("items", [])) == len(SEED) - 1,
                   str(len(data.get("items", []))))
             check("백업에 사진 포함", any(it.get("photos") for it in data["items"]))
+            check("백업에 정비 기록 포함", len(data.get("maint", [])) == len(SEED_MAINT),
+                  str(len(data.get("maint", []))))
+            check("백업에 정비 사진 포함", any(it.get("photos") for it in data.get("maint", [])))
+            oil = [it for it in data.get("maint", []) if it["id"] == "m-bmw-oil"]
+            check("백업 정비 내용", bool(oil) and oil[0]["cost"] == 89000 and oil[0]["odo"] == 15861,
+                  str(oil[:1]))
             check("백업 후 시트 닫힘", await page1.is_hidden("#moreWrap"))
         except Exception as exc:
             backup_path = None
@@ -715,24 +786,38 @@ async def run():
         if backup_path:
             ctx2, page2 = await new_page(browser)
             await goto(page2, port)
-            check("복원 전 빈 목록", await page2.locator(".entry").count() == 0)
+            check("복원 전 빈 목록", await page2.locator(".fuel-entry").count() == 0)
             await page2.click("#moreBtn")
             await page2.wait_for_timeout(250)
             await page2.set_input_files("#restoreInput", backup_path)
             await page2.wait_for_timeout(700)
             check("복원 확인 창", await page2.is_visible("#confirmWrap"))
-            check("복원 건수 안내", f"{len(SEED) - 1}건" in (await page2.inner_text("#confirmTitle")),
+            check("복원 건수 안내",
+                  f"{len(SEED) - 1}건" in (await page2.inner_text("#confirmTitle"))
+                  and f"정비 {len(SEED_MAINT)}건" in (await page2.inner_text("#confirmTitle")),
                   await page2.inner_text("#confirmTitle"))
             await page2.click("#confirmOk")
             await page2.wait_for_timeout(700)
-            check("복원 후 목록", await page2.locator(".entry").count() == len(SEED) - 1,
-                  str(await page2.locator(".entry").count()))
+            check("복원 후 목록", await page2.locator(".fuel-entry").count() == len(SEED) - 1,
+                  str(await page2.locator(".fuel-entry").count()))
             restored = await page2.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).items")
             today_entry = [e for e in restored if e["id"] == "seed-bmw-today"][0]
             check("복원 사진 동일", today_entry["photos"][0] == receipt_url)
             check("복원 금액", today_entry["amount"] == 88000, str(today_entry["amount"]))
             check("복원 요약", (await page2.inner_text("#sumYear")) == won(year_total(SEED) + 11000),
                   f"{await page2.inner_text('#sumYear')} vs {won(year_total(SEED) + 11000)}")
+
+            restored_maint = await page2.evaluate(
+                "() => JSON.parse(localStorage.getItem('fueldiary.v1')).maint")
+            check("복원 정비 기록 수", len(restored_maint) == len(SEED_MAINT), str(len(restored_maint)))
+            await page2.click('#modeTabs button[data-mode="maint"]')
+            await page2.wait_for_timeout(300)
+            check("복원 후 정비 목록", await page2.locator(".maint-entry").count() == len(SEED_MAINT),
+                  str(await page2.locator(".maint-entry").count()))
+            check("복원 후 정비 사진",
+                  await page2.locator('.maint-entry[data-id="m-bmw-oil"] .cam').count() == 1)
+            check("복원 후 정비 요약", (await page2.inner_text("#mSumYear")) == won(maint_year_total(SEED_MAINT)),
+                  f"{await page2.inner_text('#mSumYear')} vs {won(maint_year_total(SEED_MAINT))}")
 
             await page2.click("#moreBtn")
             await page2.wait_for_timeout(200)
@@ -742,13 +827,326 @@ async def run():
             await page2.wait_for_timeout(500)
             check("잘못된 백업 안내", "백업 파일이 아니에요" in (await page2.inner_text("#toast")),
                   await page2.inner_text("#toast"))
-            check("잘못된 백업은 그대로", await page2.locator(".entry").count() == len(SEED) - 1)
+            check("잘못된 백업은 그대로", await page2.locator(".fuel-entry").count() == len(SEED) - 1)
+
+            # 옛 백업(주유만)도 그대로 복원되고 정비는 비워진다
+            if await page2.is_visible("#moreWrap"):
+                await page2.click("#moreClose")
+                await page2.wait_for_timeout(200)
+            await page2.click("#moreBtn")
+            await page2.wait_for_timeout(200)
+            old = os.path.join(FIX, "old_backup.json")
+            json.dump({"app": "fuel-diary", "version": 1, "items": SEED[:2]}, open(old, "w", encoding="utf-8"))
+            await page2.set_input_files("#restoreInput", old)
+            await page2.wait_for_timeout(600)
+            await page2.click("#confirmOk")
+            await page2.wait_for_timeout(600)
+            after_old = await page2.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1'))")
+            check("옛 백업 주유 복원", len(after_old["items"]) == 2, str(len(after_old["items"])))
+            check("옛 백업이면 정비 0건", len(after_old.get("maint", [])) == 0,
+                  str(len(after_old.get("maint", []))))
+            check("옛 백업 정비 목록 비움", await page2.locator(".maint-entry").count() == 0,
+                  str(await page2.locator(".maint-entry").count()))
+            await page2.click('#modeTabs button[data-mode="fuel"]')
+            await page2.wait_for_timeout(200)
             await ctx2.close()
         await ctx1.close()
 
         # ═════════════════════════════════════════════
-        print("\n[9] 390 / 1280 레이아웃 · 스크린샷")
-        ctx3, page3 = await new_page(browser, width=390, height=844, seed=SEED)
+        print("\n[9] ⛽ 주유 / 🔧 정비 탭 · 정비 요약 · 주요 항목")
+        ctx6, page6 = await new_page(browser, seed=SEED, maint=SEED_MAINT)
+        await goto(page6, port)
+        await page6.wait_for_timeout(200)
+
+        check("시작은 주유 탭",
+              (await page6.get_attribute('#modeTabs button[data-mode="fuel"]', "aria-selected")) == "true")
+        check("주유 FAB 라벨", (await page6.inner_text("#addBtnLabel")) == "주유 기록",
+              await page6.inner_text("#addBtnLabel"))
+        check("주유 화면만 보임",
+              await page6.is_visible("#fuelPane") and await page6.is_hidden("#maintPane"))
+        check("정비 요약은 숨김", await page6.is_hidden("#maintSummaryCard"))
+        modes = await page6.locator("#modeTabs button").all_inner_texts()
+        check("탭 2개 주유·정비", len(modes) == 2 and "주유" in modes[0] and "정비" in modes[1], str(modes))
+
+        await page6.click('#modeTabs button[data-mode="maint"]')
+        await page6.wait_for_timeout(300)
+        check("정비 탭 선택됨",
+              (await page6.get_attribute('#modeTabs button[data-mode="maint"]', "aria-selected")) == "true"
+              and (await page6.evaluate("document.documentElement.dataset.mode")) == "maint")
+        check("정비 FAB 라벨", (await page6.inner_text("#addBtnLabel")) == "정비 기록",
+              await page6.inner_text("#addBtnLabel"))
+        check("정비 화면만 보임",
+              await page6.is_visible("#maintPane") and await page6.is_hidden("#fuelPane"))
+        check("주유 요약 숨김", await page6.is_hidden("#summaryCard"))
+        check("주유 기록은 그대로",
+              await page6.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).items.length")
+              == len(SEED))
+
+        await page6.click('#vehicleTabs button[data-vehicle="all"]')
+        await page6.wait_for_timeout(200)
+        check("정비 이번 달 합계",
+              (await page6.inner_text("#mSumMonth")) == f"{maint_month_total(SEED_MAINT):,}",
+              f"{await page6.inner_text('#mSumMonth')} vs {maint_month_total(SEED_MAINT):,}")
+        check("정비 이번 달 건수",
+              (await page6.inner_text("#mSumMonthMeta")) == f"{maint_month_count(SEED_MAINT)}건",
+              await page6.inner_text("#mSumMonthMeta"))
+        check("정비 올해 합계",
+              (await page6.inner_text("#mSumYear")) == won(maint_year_total(SEED_MAINT)),
+              f"{await page6.inner_text('#mSumYear')} vs {won(maint_year_total(SEED_MAINT))}")
+        oil = key_last(SEED_MAINT, "엔진오일")
+        check("마지막 정비 항목", (await page6.inner_text("#mSumLast")) == oil["item"],
+              await page6.inner_text("#mSumLast"))
+        check("마지막 정비 날짜·km",
+              plain_date(oil["date"]) in (await page6.inner_text("#mSumLastCaption"))
+              and "15,861km" in (await page6.inner_text("#mSumLastCaption")),
+              await page6.inner_text("#mSumLastCaption"))
+        check("정비 요약 pill 전체", (await page6.inner_text("#mSumPill")) == "전체")
+
+        keys = await page6.locator("#maintKeyGrid .key-item").count()
+        check("주요 항목 8칸 (전체)", keys == 8, str(keys))
+        oil_key = await page6.inner_text('#maintKeyGrid .key-item[data-item="엔진오일"]')
+        check("엔진오일 마지막 정비 칩", plain_date(oil["date"]) in oil_key and "15,861km" in oil_key, oil_key)
+        air_key = await page6.inner_text('#maintKeyGrid .key-item[data-item="에어컨 필터"]')
+        check("기록 없는 항목 표시", "기록 없음" in air_key, air_key)
+        tire_key = await page6.inner_text('#maintKeyGrid .key-item[data-item="타이어"]')
+        check("타이어 마지막 정비 칩", "12,000km" in tire_key, tire_key)
+
+        check("정비 목록 건수", await page6.locator(".maint-entry").count() == len(SEED_MAINT),
+              str(await page6.locator(".maint-entry").count()))
+        check("정비 건수 표시", (await page6.inner_text("#maintCount")) == f"전체 {len(SEED_MAINT)}건",
+              await page6.inner_text("#maintCount"))
+        card = await page6.inner_text('.maint-entry[data-id="m-bmw-oil"]')
+        check("정비 카드 항목·차량", "엔진오일" in card and "BMW 520d" in card, card)
+        check("정비 카드 날짜·정비소",
+              pretty_date(oil["date"]) in card and "BMW 코오롱 모터스" in card, card)
+        check("정비 카드 비용", "89,000원" in card, card)
+        check("정비 카드 주행거리", "15,861km" in card, card)
+        check("정비 카드 메모", "1년 주기로 교체" in card, card)
+        check("정비 카드 사진 표시", "📷 1" in card, card)
+        blank_card = await page6.inner_text('.maint-entry[data-id="m-coleos-tire"]')
+        check("비용 없는 기록은 —", "—" in blank_card, blank_card)
+        seps = await page6.locator("#maintList .month-sep").all_inner_texts()
+        check("정비 월별 묶음", len(seps) >= 2, str(seps))
+
+        await page6.click('#vehicleTabs button[data-vehicle="bmw"]')
+        await page6.wait_for_timeout(250)
+        bmw_m = [e for e in SEED_MAINT if e["vehicle"] == "bmw"]
+        check("BMW 정비만 보임", await page6.locator('.maint-entry[data-vehicle="coleos"]').count() == 0)
+        check("BMW 정비 건수", await page6.locator(".maint-entry").count() == len(bmw_m),
+              f"{await page6.locator('.maint-entry').count()} vs {len(bmw_m)}")
+        check("BMW 정비 이번 달",
+              (await page6.inner_text("#mSumMonth")) == f"{maint_month_total(SEED_MAINT, 'bmw'):,}",
+              await page6.inner_text("#mSumMonth"))
+        check("BMW는 요소수 칸 포함",
+              await page6.locator('#maintKeyGrid .key-item[data-item="요소수"]').count() == 1)
+        check("BMW 주요 항목 9칸", await page6.locator("#maintKeyGrid .key-item").count() == 9,
+              str(await page6.locator("#maintKeyGrid .key-item").count()))
+
+        await page6.click('#vehicleTabs button[data-vehicle="coleos"]')
+        await page6.wait_for_timeout(250)
+        check("콜레오스 정비 1건", await page6.locator(".maint-entry").count() == 1,
+              str(await page6.locator(".maint-entry").count()))
+        check("콜레오스엔 요소수 칸 없음",
+              await page6.locator('#maintKeyGrid .key-item[data-item="요소수"]').count() == 0)
+        check("콜레오스 주요 항목 8칸", await page6.locator("#maintKeyGrid .key-item").count() == 8)
+
+        await page6.click('#vehicleTabs button[data-vehicle="all"]')
+        await page6.click('#modeTabs button[data-mode="fuel"]')
+        await page6.wait_for_timeout(250)
+        check("주유 탭 돌아오면 기록 그대로", await page6.locator(".fuel-entry").count() == len(SEED),
+              str(await page6.locator(".fuel-entry").count()))
+        check("주유 탭 돌아오면 요약 그대로", (await page6.inner_text("#sumYear")) == won(year_total(SEED)),
+              await page6.inner_text("#sumYear"))
+
+        # 오래된(주유만 있던 v1) 저장도 그대로 열린다
+        ctx7, page7 = await new_page(browser)
+        await page7.add_init_script(
+            "localStorage.setItem('fueldiary.v1', " + json.dumps(json.dumps({"version": 1, "items": SEED})) + ");")
+        await goto(page7, port)
+        check("v1 저장도 그대로 열림", await page7.locator(".fuel-entry").count() == len(SEED),
+              str(await page7.locator(".fuel-entry").count()))
+        check("v1엔 정비 0건", await page7.evaluate("() => window.__fueldiary.maint.length") == 0)
+        check("v1 주유 합계 유지", (await page7.inner_text("#sumYear")) == won(year_total(SEED)))
+        await page7.click('#modeTabs button[data-mode="maint"]')
+        await page7.wait_for_timeout(250)
+        check("정비 비었을 때 안내", await page7.is_visible("#maintEmpty"))
+        check("정비 빈 안내 문구",
+              "아직 정비 기록이 없어요" in (await page7.inner_text("#maintEmptyTitle")),
+              await page7.inner_text("#maintEmptyTitle"))
+        await ctx7.close()
+
+        # ═════════════════════════════════════════════
+        print("\n[10] 정비 기록 추가 · 직접 입력 · 수정 · 삭제")
+        await page6.click('#modeTabs button[data-mode="maint"]')
+        await page6.wait_for_timeout(200)
+        await page6.click("#addBtn")
+        await page6.wait_for_selector("#maintWrap:not([hidden])")
+        await page6.wait_for_timeout(250)
+        check("정비 시트 열림", await page6.is_visible("#maintWrap"))
+        check("제목 '정비 기록 추가'", (await page6.inner_text("#maintTitle")) == "정비 기록 추가",
+              await page6.inner_text("#maintTitle"))
+        check("정비 날짜 기본 오늘", (await page6.input_value("#mDate")) == TODAY.isoformat(),
+              await page6.input_value("#mDate"))
+        check("정비 기본 차량 BMW",
+              (await page6.get_attribute('#maintVehicleSeg button[data-vehicle="bmw"]', "aria-selected")) == "true")
+        chips = await page6.locator("#maintItemChips button").all_inner_texts()
+        joined = " | ".join(chips)
+        want = ["엔진오일", "타이어", "에어컨 필터", "와이퍼", "브레이크 패드", "배터리", "워셔액", "점검/수리"]
+        check("대중적 정비 칩 8종", all(w in joined for w in want), joined)
+        check("디젤이면 요소수 칩", "요소수" in joined and len(chips) == 9, joined)
+
+        await page6.click('#maintVehicleSeg button[data-vehicle="coleos"]')
+        await page6.wait_for_timeout(200)
+        chips2 = await page6.locator("#maintItemChips button").all_inner_texts()
+        check("휘발유면 요소수 칩 없음", not any("요소수" in c for c in chips2), str(chips2))
+        check("휘발유 칩은 8개", len(chips2) == 8, str(len(chips2)))
+
+        await page6.click('#maintItemChips button[data-item="배터리"]')
+        check("칩 누르면 항목 입력", (await page6.input_value("#mItem")) == "배터리",
+              await page6.input_value("#mItem"))
+        check("칩 선택 표시",
+              (await page6.get_attribute('#maintItemChips button[data-item="배터리"]', "aria-pressed")) == "true")
+        await page6.fill("#mCost", "150000")
+        await page6.fill("#mOdo", "13500")
+        check("비용 콤마 표시", (await page6.input_value("#mCost")) == "150,000",
+              await page6.input_value("#mCost"))
+        check("주행거리 콤마 표시", (await page6.input_value("#mOdo")) == "13,500",
+              await page6.input_value("#mOdo"))
+        await page6.fill("#mShop", "현대오일뱅크 정비")
+        await page6.fill("#mMemo", "3년 만에 교체")
+        await page6.set_input_files("#maintPhotoInput", [photo_path])
+        await page6.wait_for_selector("#maintPhotoGrid .photo-cell")
+        check("정비 사진 1장", await page6.locator("#maintPhotoGrid .photo-cell").count() == 1)
+        shot = await page6.evaluate("() => window.__fueldiary.mform.photos[0]")
+        check("정비 사진도 JPEG 압축", shot.startswith("data:image/jpeg;base64,"), shot[:32])
+
+        await page6.click("#maintSave")
+        await page6.wait_for_timeout(500)
+        check("정비 저장 후 시트 닫힘", await page6.is_hidden("#maintWrap"))
+        check("정비 저장 토스트", "저장" in (await page6.inner_text("#toast")), await page6.inner_text("#toast"))
+        saved = await page6.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).maint")
+        fresh = [e for e in saved if e["id"] not in [s["id"] for s in SEED_MAINT]]
+        check("정비 1건 저장", len(fresh) == 1, str(len(fresh)))
+        rec = fresh[0] if fresh else {}
+        check("저장 항목 배터리", rec.get("item") == "배터리", str(rec.get("item")))
+        check("저장 차량 coleos", rec.get("vehicle") == "coleos", str(rec.get("vehicle")))
+        check("저장 비용 150000", rec.get("cost") == 150000, str(rec.get("cost")))
+        check("저장 주행거리 13500", rec.get("odo") == 13500, str(rec.get("odo")))
+        check("저장 정비소", rec.get("station") == "현대오일뱅크 정비", str(rec.get("station")))
+        check("저장 메모", rec.get("memo") == "3년 만에 교체", str(rec.get("memo")))
+        check("저장 날짜 오늘", rec.get("date") == TODAY.isoformat(), str(rec.get("date")))
+        check("저장 사진 1장", len(rec.get("photos", [])) == 1)
+        check("정비 목록에 추가됨",
+              await page6.locator(f'.maint-entry[data-id="{rec.get("id")}"]').count() == 1)
+        check("이번 달 정비비 반영",
+              (await page6.inner_text("#mSumMonth")) == f"{maint_month_total(SEED_MAINT) + 150000:,}",
+              await page6.inner_text("#mSumMonth"))
+
+        # 직접 입력 · 비용 없이
+        await page6.click("#addBtn")
+        await page6.wait_for_selector("#maintWrap:not([hidden])")
+        await page6.wait_for_timeout(250)
+        await page6.click("#maintSave")
+        await page6.wait_for_timeout(250)
+        check("항목 없이 저장 막힘",
+              await page6.is_visible("#maintWrap") and "정비 항목" in (await page6.inner_text("#toast")),
+              await page6.inner_text("#toast"))
+        await page6.fill("#mItem", "하부 점검")
+        check("직접 입력 반영", (await page6.evaluate("() => window.__fueldiary.mform.item")) == "하부 점검")
+        check("직접 입력이면 선택된 칩 없음",
+              await page6.locator('#maintItemChips button[aria-pressed="true"]').count() == 0)
+        await page6.click("#maintSave")
+        await page6.wait_for_timeout(450)
+        saved2 = await page6.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).maint")
+        custom = [e for e in saved2 if e["item"] == "하부 점검"]
+        check("직접 입력 저장", len(custom) == 1, str(len(custom)))
+        check("비용 없는 기록은 0원", bool(custom) and custom[0]["cost"] == 0,
+              str(custom[0]["cost"] if custom else None))
+        if custom:
+            check("비용 없이도 카드에 —",
+                  "—" in (await page6.inner_text(f'.maint-entry[data-id="{custom[0]["id"]}"]')))
+
+        # 상세 · 수정
+        await page6.click(f'.maint-entry[data-id="{rec.get("id")}"] [data-mopen]')
+        await page6.wait_for_selector("#detailWrap:not([hidden])")
+        await page6.wait_for_timeout(250)
+        body = await page6.inner_text("#detailBody")
+        check("정비 상세 제목", (await page6.inner_text("#detailName")) == "정비 기록")
+        check("정비 상세 항목", "배터리" in body, body[:120])
+        check("정비 상세 차량", "그랑 콜레오스" in body)
+        check("정비 상세 금액", "150,000" in body)
+        check("정비 상세 주행거리", "13,500" in body and "km" in body)
+        check("정비 상세 정비소", "현대오일뱅크 정비" in body)
+        check("정비 상세 메모", "3년 만에 교체" in body)
+        check("정비 상세 첫 기록 문장", "첫 배터리 기록" in body, body[-160:])
+        check("정비 상세 사진", await page6.locator("#detailBody .detail-photos img").count() == 1)
+        await page6.click('#detailBody [data-zoom="0"]')
+        await page6.wait_for_timeout(250)
+        check("정비 상세 사진 크게", await page6.is_visible("#zoomWrap"))
+        await page6.click("#zoomClose")
+        await page6.wait_for_timeout(150)
+
+        await page6.click("#detailEdit")
+        await page6.wait_for_timeout(350)
+        check("정비 수정 제목", (await page6.inner_text("#maintTitle")) == "정비 기록 수정",
+              await page6.inner_text("#maintTitle"))
+        check("정비 수정 값 채워짐", (await page6.input_value("#mCost")) == "150,000",
+              await page6.input_value("#mCost"))
+        check("정비 수정 항목 유지", (await page6.input_value("#mItem")) == "배터리")
+        check("정비 수정 사진 유지", await page6.locator("#maintPhotoGrid .photo-cell").count() == 1)
+        await page6.fill("#mCost", "165000")
+        await page6.click("#maintSave")
+        await page6.wait_for_timeout(500)
+        updated = [e for e in await page6.evaluate(
+            "() => JSON.parse(localStorage.getItem('fueldiary.v1')).maint") if e["id"] == rec.get("id")]
+        check("수정 비용 저장", bool(updated) and updated[0]["cost"] == 165000,
+              str(updated[0]["cost"] if updated else None))
+        check("수정해도 등록 시각 유지",
+              bool(updated) and updated[0]["createdAt"] == rec.get("createdAt"))
+        check("수정 목록 반영",
+              "165,000원" in (await page6.inner_text(f'.maint-entry[data-id="{rec.get("id")}"]')))
+        check("수정 요약 반영",
+              (await page6.inner_text("#mSumMonth")) == f"{maint_month_total(SEED_MAINT) + 165000:,}",
+              await page6.inner_text("#mSumMonth"))
+
+        # 삭제
+        await page6.click(f'.maint-entry[data-id="{rec.get("id")}"] [data-mopen]')
+        await page6.wait_for_selector("#detailWrap:not([hidden])")
+        await page6.wait_for_timeout(250)
+        await page6.click("#detailDelete")
+        await page6.wait_for_timeout(300)
+        check("정비 삭제 확인 창", await page6.is_visible("#confirmWrap"))
+        check("정비 삭제 문구", "배터리" in (await page6.inner_text("#confirmDesc")),
+              await page6.inner_text("#confirmDesc"))
+        await page6.click("#confirmCancel")
+        await page6.wait_for_timeout(250)
+        check("정비 삭제 취소하면 그대로",
+              await page6.locator(f'.maint-entry[data-id="{rec.get("id")}"]').count() == 1)
+        await page6.click("#detailDelete")
+        await page6.wait_for_timeout(250)
+        await page6.click("#confirmOk")
+        await page6.wait_for_timeout(450)
+        check("정비 삭제 후 상세 닫힘", await page6.is_hidden("#detailWrap"))
+        check("정비 삭제 목록 반영",
+              await page6.locator(f'.maint-entry[data-id="{rec.get("id")}"]').count() == 0)
+        left_m = await page6.evaluate("() => JSON.parse(localStorage.getItem('fueldiary.v1')).maint")
+        check("정비 삭제 저장됨", not any(e["id"] == rec.get("id") for e in left_m), str(len(left_m)))
+
+        # 주요 항목 칩을 누르면 그 항목으로 바로 기록
+        await page6.click('#maintKeyGrid .key-item[data-item="엔진오일"]')
+        await page6.wait_for_selector("#maintWrap:not([hidden])")
+        await page6.wait_for_timeout(250)
+        check("주요 항목 칩 → 그 항목으로 추가", (await page6.input_value("#mItem")) == "엔진오일",
+              await page6.input_value("#mItem"))
+        check("그 항목 칩이 선택됨",
+              (await page6.get_attribute('#maintItemChips button[data-item="엔진오일"]', "aria-pressed")) == "true")
+        await page6.click("#maintClose")
+        await page6.wait_for_timeout(200)
+        await ctx6.close()
+
+        # ═════════════════════════════════════════════
+        print("\n[11] 390 / 1280 레이아웃 · 모달 고정 · 스크린샷")
+        ctx3, page3 = await new_page(browser, width=390, height=844, seed=SEED, maint=SEED_MAINT)
         await goto(page3, port)
         await page3.wait_for_timeout(300)
         overflow = await page3.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -778,9 +1176,54 @@ async def run():
         check("03_detail_390.png", os.path.getsize(os.path.join(SHOTS, "03_detail_390.png")) > 30000)
         await page3.click("#detailClose")
         await page3.wait_for_timeout(200)
+
+        # 🔧 정비 탭 (390)
+        await page3.click('#modeTabs button[data-mode="maint"]')
+        await page3.wait_for_timeout(300)
+        overflow = await page3.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check("390 정비 탭 가로 넘침 0", overflow <= 1, f"{overflow}px")
+        await page3.screenshot(path=os.path.join(SHOTS, "04_v2_maint_home_390.png"))
+        check("04_v2_maint_home_390.png",
+              os.path.getsize(os.path.join(SHOTS, "04_v2_maint_home_390.png")) > 30000)
+
+        # 모달 화면 고정 — 스크롤해 둔 채 열어도 배경이 흔들리지 않고 돌아온다
+        await page3.evaluate("window.scrollTo(0, 240)")
+        await page3.wait_for_timeout(250)
+        await page3.click("#addBtn")
+        await page3.wait_for_selector("#maintWrap:not([hidden])")
+        await page3.wait_for_timeout(300)
+        check("정비 시트 열면 배경 잠금",
+              await page3.evaluate("document.body.classList.contains('modal-open')"))
+        check("정비 시트 열면 body fixed",
+              (await page3.evaluate("getComputedStyle(document.body).position")) == "fixed")
+        check("정비 시트 열면 top = 스크롤 위치",
+              (await page3.evaluate("document.body.style.top")) == "-240px",
+              await page3.evaluate("document.body.style.top"))
+        overflow = await page3.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check("390 정비 시트 가로 넘침 0", overflow <= 1, f"{overflow}px")
+        body_overflow = await page3.evaluate(
+            "() => { const b = document.getElementById('maintBody'); return b.scrollWidth - b.clientWidth; }")
+        check("390 정비 시트 내용 넘침 0", body_overflow <= 1, f"{body_overflow}px")
+        fonts = await page3.evaluate(
+            "() => ['#mDate', '#mItem', '#mOdo', '#mCost', '#mShop', '#mMemo']"
+            ".map(s => parseFloat(getComputedStyle(document.querySelector(s)).fontSize))")
+        check("정비 입력 글자 16px 이상", all(f >= 16 for f in fonts), str(fonts))
+        await page3.click('#maintItemChips button[data-item="엔진오일"]')
+        await page3.fill("#mCost", "89000")
+        await page3.fill("#mOdo", "15861")
+        await page3.wait_for_timeout(250)
+        await page3.screenshot(path=os.path.join(SHOTS, "05_v2_maint_add_390.png"))
+        check("05_v2_maint_add_390.png",
+              os.path.getsize(os.path.join(SHOTS, "05_v2_maint_add_390.png")) > 30000)
+        await page3.click("#maintClose")
+        await page3.wait_for_timeout(350)
+        check("정비 시트 닫으면 잠금 풀림",
+              not await page3.evaluate("document.body.classList.contains('modal-open')"))
+        back_y = await page3.evaluate("window.pageYOffset")
+        check("정비 시트 닫으면 스크롤 복원", abs(back_y - 240) <= 2, str(back_y))
         await ctx3.close()
 
-        ctx4, page4 = await new_page(browser, width=1280, height=900, seed=SEED)
+        ctx4, page4 = await new_page(browser, width=1280, height=900, seed=SEED, maint=SEED_MAINT)
         await goto(page4, port)
         await page4.wait_for_timeout(300)
         overflow = await page4.evaluate("document.documentElement.scrollWidth - window.innerWidth")
@@ -795,14 +1238,27 @@ async def run():
         await page4.wait_for_selector("#addWrap:not([hidden])")
         await page4.wait_for_timeout(300)
         overflow = await page4.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-        check("1280 시트 가로 넘침 0", overflow <= 1, f"{overflow}px")
-        await page4.screenshot(path=os.path.join(SHOTS, "04_desktop_1280.png"))
+        check("1280 주유 시트 가로 넘침 0", overflow <= 1, f"{overflow}px")
         await page4.click("#addClose")
+        await page4.wait_for_timeout(200)
+        await page4.click('#modeTabs button[data-mode="maint"]')
+        await page4.wait_for_timeout(300)
+        overflow = await page4.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check("1280 정비 탭 가로 넘침 0", overflow <= 1, f"{overflow}px")
+        await page4.screenshot(path=os.path.join(SHOTS, "06_desktop_1280.png"))
+        check("06_desktop_1280.png",
+              os.path.getsize(os.path.join(SHOTS, "06_desktop_1280.png")) > 30000)
+        await page4.click("#addBtn")
+        await page4.wait_for_selector("#maintWrap:not([hidden])")
+        await page4.wait_for_timeout(300)
+        overflow = await page4.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check("1280 정비 시트 가로 넘침 0", overflow <= 1, f"{overflow}px")
+        await page4.click("#maintClose")
         await ctx4.close()
 
         # ═════════════════════════════════════════════
-        print("\n[10] 오프라인 실행")
-        ctx5, page5 = await new_page(browser, seed=SEED)
+        print("\n[12] 오프라인 실행")
+        ctx5, page5 = await new_page(browser, seed=SEED, maint=SEED_MAINT)
         await goto(page5, port)
         try:
             await page5.evaluate("navigator.serviceWorker.ready.then(r => !!(r && r.active))")
@@ -811,7 +1267,7 @@ async def run():
             await page5.reload(wait_until="domcontentloaded")
             await page5.wait_for_function("document.documentElement.dataset.ready === '1'", timeout=12000)
             check("오프라인에서도 앱이 열림", True)
-            check("오프라인 목록", await page5.locator(".entry").count() == len(SEED),
+            check("오프라인 목록", await page5.locator(".fuel-entry").count() == len(SEED),
                   f"{await page5.locator('.entry').count()}건")
             check("오프라인 요약", (await page5.inner_text("#sumYear")) == won(year_total(SEED)),
                   await page5.inner_text("#sumYear"))
@@ -828,7 +1284,7 @@ async def run():
     srv.shutdown()
 
     # ═════════════════════════════════════════════
-    print("\n[11] 외부 전송 · 콘솔 오류")
+    print("\n[13] 외부 전송 · 콘솔 오류")
     check("외부 서버로 보내는 요청 0", len(EXTERNAL) == 0, " | ".join(EXTERNAL[:3]))
     real_errors = [e for e in ERRORS if "favicon" not in e.lower()
                    and "ERR_INTERNET_DISCONNECTED" not in e]

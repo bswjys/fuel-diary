@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>주유일기 · 주유 기록</title>
-<meta name="description" content="두 대의 차, 주유할 때마다 금액과 리터·단가만 적어 두면 이번 달 주유비와 단가 흐름을 한눈에. 혼자 쓰는 주유일기.">
+<title>주유일기 · 주유와 정비</title>
+<meta name="description" content="두 대의 차, 주유할 때마다 금액과 리터·단가만 적어 두면 이번 달 주유비와 단가 흐름을 한눈에. 엔진오일·타이어 같은 정비도 심플하게. 혼자 쓰는 주유일기.">
 <meta name="theme-color" content="#F2F4F6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -12,7 +12,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-<link rel="stylesheet" href="./styles.css?v=3">
+<link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
 <div class="app" id="app">
@@ -51,6 +51,11 @@
         </button>
       </div>
 
+      <div class="mode-tabs" id="modeTabs" role="tablist" aria-label="주유 · 정비">
+        <button type="button" role="tab" data-mode="fuel" aria-selected="true">⛽ 주유</button>
+        <button type="button" role="tab" data-mode="maint" aria-selected="false">🔧 정비</button>
+      </div>
+
       <section class="card summary" id="summaryCard" aria-label="주유 요약">
         <div class="summary-head">
           <span class="summary-label">이번 달 주유비</span>
@@ -74,9 +79,31 @@
           </div>
         </div>
       </section>
+
+      <section class="card summary" id="maintSummaryCard" aria-label="정비 요약" hidden>
+        <div class="summary-head">
+          <span class="summary-label">이번 달 정비비</span>
+          <span class="summary-pill" id="mSumPill">전체</span>
+        </div>
+        <p class="summary-amount"><strong id="mSumMonth">0</strong><span>원</span></p>
+        <p class="summary-meta" id="mSumMonthMeta">아직 기록이 없어요</p>
+
+        <div class="summary-grid">
+          <div class="stat">
+            <span class="stat-k">올해 정비비</span>
+            <strong class="stat-v" id="mSumYear">0원</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-k">마지막 정비</span>
+            <strong class="stat-v" id="mSumLast">—</strong>
+            <span class="stat-sub" id="mSumLastCaption">기록 없음</span>
+          </div>
+        </div>
+      </section>
     </aside>
 
     <main class="main">
+      <div class="pane" id="fuelPane">
       <div class="filters">
         <div class="search">
           <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
@@ -97,11 +124,35 @@
         <p class="empty-desc" id="emptyDesc">주유할 때마다 금액과 리터만 적어 두면<br>이번 달 주유비와 단가 흐름을 한눈에 볼 수 있어요.</p>
         <button type="button" class="btn ghost" id="exampleBtn">예시로 먼저 둘러보기</button>
       </div>
+      </div>
+
+      <div class="pane" id="maintPane" hidden>
+        <section class="card key-card" aria-label="주요 항목 마지막 정비">
+          <div class="key-head">
+            <span class="key-title">주요 항목 마지막 정비</span>
+            <span class="key-scope" id="maintKeyScope">전체</span>
+          </div>
+          <div class="key-grid" id="maintKeyGrid"></div>
+          <p class="key-hint">항목을 누르면 그 항목으로 바로 기록할 수 있어요.</p>
+        </section>
+
+        <div class="filters">
+          <p class="list-count" id="maintCount">전체 0건</p>
+        </div>
+
+        <ul class="entries" id="maintList" aria-label="정비 기록 목록"></ul>
+
+        <div class="empty" id="maintEmpty" hidden>
+          <div class="empty-art" aria-hidden="true">🔧</div>
+          <p class="empty-title" id="maintEmptyTitle">아직 정비 기록이 없어요</p>
+          <p class="empty-desc" id="maintEmptyDesc">엔진오일·타이어처럼 자주 챙기는 항목을<br>아래 <b>정비 기록</b> 버튼으로 남겨 보세요.</p>
+        </div>
+      </div>
     </main>
   </div>
 </div>
 
-<button type="button" class="fab" id="addBtn"><span aria-hidden="true">＋</span> 주유 기록</button>
+<button type="button" class="fab" id="addBtn"><span class="fab-plus" aria-hidden="true">＋</span> <span class="fab-label" id="addBtnLabel">주유 기록</span></button>
 
 <!-- ── 추가·수정 시트 ───────────────────────────── -->
 <div class="overlay" id="addWrap" hidden>
@@ -188,6 +239,81 @@
   </div>
 </div>
 
+<!-- ── 정비 추가·수정 시트 ───────────────────────────── -->
+<div class="overlay" id="maintWrap" hidden>
+  <div class="sheet sheet-full" role="dialog" aria-modal="true" aria-labelledby="maintTitle">
+    <div class="sheet-head">
+      <button type="button" class="sheet-text" id="maintClose">닫기</button>
+      <h2 class="sheet-title" id="maintTitle">정비 기록</h2>
+      <button type="button" class="sheet-text strong" id="maintSave">저장</button>
+    </div>
+
+    <div class="sheet-body" id="maintBody">
+      <section class="field">
+        <p class="field-label">차량</p>
+        <div class="veh-pick" id="maintVehicleSeg" role="tablist" aria-label="차량 선택">
+          <button type="button" role="tab" data-vehicle="bmw" aria-selected="true">
+            <strong>BMW 520d</strong>
+            <span class="fuel diesel">디젤</span>
+          </button>
+          <button type="button" role="tab" data-vehicle="coleos" aria-selected="false">
+            <strong>그랑 콜레오스</strong>
+            <span class="fuel gas">휘발유</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="field">
+        <p class="field-label">정비 항목 <span class="field-aside">대중적인 항목은 눌러서 한 번에</span></p>
+        <div class="item-chips" id="maintItemChips" aria-label="정비 항목 빠른 선택"></div>
+        <input id="mItem" class="input mt8" placeholder="직접 입력 (예: 타이어 교체, 하부 점검)" autocomplete="off" aria-label="정비 항목 직접 입력">
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="mDate">날짜</label>
+        <input type="date" id="mDate" class="input">
+      </section>
+
+      <section class="field">
+        <p class="field-label">주행거리 · 비용 <span class="field-aside">선택</span></p>
+        <div class="num-grid">
+          <div class="num-field">
+            <label for="mOdo">누적 주행거리</label>
+            <div class="input-money">
+              <input type="text" inputmode="numeric" id="mOdo" placeholder="예: 15,861" autocomplete="off">
+              <span>km</span>
+            </div>
+          </div>
+          <div class="num-field">
+            <label for="mCost">비용</label>
+            <div class="input-money">
+              <input type="text" inputmode="numeric" id="mCost" placeholder="0" autocomplete="off">
+              <span>원</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="field">
+        <label class="field-label" for="mShop">정비소 <span class="field-aside">선택</span></label>
+        <input id="mShop" class="input" placeholder="예: 르노코리아 일산마두점" autocomplete="off">
+        <div class="chip-row quick" id="maintShopChips" aria-label="최근 정비소"></div>
+      </section>
+
+      <section class="field">
+        <p class="field-label">사진 <span class="field-aside">최대 2장</span></p>
+        <div class="photo-grid" id="maintPhotoGrid"></div>
+        <input type="file" id="maintPhotoInput" accept="image/*" multiple hidden>
+        <p class="field-hint">정비 내역서나 계기판 주행거리를 찍어 두면 나중에 확인하기 좋아요.</p>
+        <label class="field-label mt" for="mMemo">한 줄 메모 <span class="field-aside">선택</span></label>
+        <input id="mMemo" class="input" placeholder="예: 교체 주기 1년, 다음엔 5,000km 뒤" autocomplete="off">
+      </section>
+
+      <p class="sheet-foot-note">이 기기에만 저장돼요. 폰을 바꾸기 전엔 꼭 백업해 주세요.</p>
+    </div>
+  </div>
+</div>
+
 <!-- ── 상세 시트 ───────────────────────────── -->
 <div class="overlay" id="detailWrap" hidden>
   <div class="sheet sheet-detail" role="dialog" aria-modal="true" aria-labelledby="detailName">
@@ -221,11 +347,11 @@
       <span class="sheet-text ghosted" aria-hidden="true">&nbsp;</span>
     </div>
     <div class="sheet-body">
-      <p class="more-desc">기록과 사진을 한 파일(JSON)로 내려받아 두면, 폰을 바꾸거나 지웠을 때 그대로 되살릴 수 있어요.</p>
+      <p class="more-desc">주유·정비 기록과 사진을 한 파일(JSON)로 내려받아 두면, 폰을 바꾸거나 지웠을 때 그대로 되살릴 수 있어요.</p>
       <div class="more-info" id="moreInfo"></div>
       <button type="button" class="more-btn" id="backupBtn">
         <span class="more-icon" aria-hidden="true">⬇️</span>
-        <span class="more-copy"><strong>백업 파일 내려받기</strong><small>사진까지 함께 저장해요</small></span>
+        <span class="more-copy"><strong>백업 파일 내려받기</strong><small>주유·정비 기록과 사진까지 함께 저장해요</small></span>
       </button>
       <button type="button" class="more-btn" id="restoreBtn">
         <span class="more-icon" aria-hidden="true">⬆️</span>
@@ -256,6 +382,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="./app.js?v=3"></script>
+<script src="./app.js?v=4"></script>
 </body>
 </html>

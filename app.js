@@ -1,14 +1,16 @@
-/* 주유일기 · 주유 기록 (v1)
+/* 주유일기 · 주유 + 정비 기록 (v2)
  *  - 두 대(BMW 520d 디젤 / 그랑 콜레오스 휘발유)의 주유 기록을 localStorage 한 곳에 저장
  *  - 금액 · 주유량 · 단가 중 두 칸을 적으면 나머지 한 칸을 자동 계산
  *  - 사진은 canvas 로 900px 이하 JPEG 압축 후 저장 (최대 2장)
  *  - 이번 달 / 올해 주유비, 최근 단가와 직전 주유 대비 등락
+ *  - 🔧 정비 탭: 엔진오일·타이어 같은 대중적인 항목을 칩으로 골라 날짜·km·비용만 적는 심플 기록
+ *    (차량별 이번 달/올해 정비비, 항목별 마지막 정비 한눈에)
  */
 (() => {
   'use strict';
 
   const KEY = 'fueldiary.v1';
-  const VERSION = 1;
+  const VERSION = 2;
 
   const VEHICLES = [
     { id: 'bmw', name: 'BMW 520d', fuel: '디젤', fuelKey: 'diesel' },
@@ -16,6 +18,25 @@
   ];
   const VEH = Object.fromEntries(VEHICLES.map((v) => [v.id, v]));
   const VEH_IDS = VEHICLES.map((v) => v.id);
+
+  /* 대중적인 정비 항목 — 칩으로 바로 고를 수 있게 */
+  const MAINT_ITEMS = [
+    '엔진오일', '타이어', '에어컨 필터', '와이퍼',
+    '브레이크 패드', '배터리', '워셔액', '점검/수리',
+  ];
+  const DIESEL_ITEM = '요소수'; // 디젤(BMW 520d)에서만 보이는 칩
+  const ITEM_ICONS = {
+    '엔진오일': '🛢️',
+    '타이어': '🛞',
+    '에어컨 필터': '❄️',
+    '와이퍼': '🌧️',
+    '브레이크 패드': '🛑',
+    '배터리': '🔋',
+    '워셔액': '💧',
+    '점검/수리': '🔧',
+    '요소수': '🧪',
+  };
+  const itemIcon = (name) => ITEM_ICONS[name] || '🔧';
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -67,11 +88,15 @@
   /* ── 상태 ───────────────────────── */
   const state = {
     items: [],
+    maint: [],
+    mode: 'fuel', // 'fuel' | 'maint'
     vehicle: 'all',
     q: '',
     detailId: null,
+    detailKind: 'fuel',
   };
   let form = null;
+  let mform = null;
   let toastTimer = null;
   let confirmResolver = null;
 
@@ -81,10 +106,16 @@
     const ids = [
       'vehicleTabs', 'summaryCard', 'sumPill', 'sumMonth', 'sumMonthMeta', 'sumYear',
       'sumPrice', 'sumPriceChange', 'sumPriceCaption',
+      'modeTabs', 'fuelPane', 'maintPane',
+      'maintSummaryCard', 'mSumPill', 'mSumMonth', 'mSumMonthMeta', 'mSumYear', 'mSumLast', 'mSumLastCaption',
+      'maintKeyScope', 'maintKeyGrid', 'maintCount', 'maintList', 'maintEmpty', 'maintEmptyTitle', 'maintEmptyDesc',
       'searchInput', 'searchClear', 'listCount', 'entryList', 'emptyState', 'emptyTitle', 'emptyDesc', 'exampleBtn',
-      'addBtn', 'addWrap', 'addClose', 'addSave', 'addTitle', 'addBody', 'vehicleSeg',
+      'addBtn', 'addBtnLabel', 'addWrap', 'addClose', 'addSave', 'addTitle', 'addBody', 'vehicleSeg',
       'fDate', 'fAmount', 'fLiters', 'fPrice', 'amountField', 'litersField', 'priceField', 'calcNote',
       'fOdo', 'fStation', 'stationChips', 'photoGrid', 'photoInput', 'fMemo',
+      'maintWrap', 'maintBody', 'maintClose', 'maintSave', 'maintTitle', 'maintVehicleSeg',
+      'maintItemChips', 'mItem', 'mDate', 'mOdo', 'mCost', 'mShop', 'maintShopChips',
+      'maintPhotoGrid', 'maintPhotoInput', 'mMemo',
       'detailWrap', 'detailName', 'detailClose', 'detailBody', 'detailEdit', 'detailDelete',
       'zoomWrap', 'zoomImg', 'zoomClose',
       'moreBtn', 'moreWrap', 'moreClose', 'moreInfo', 'backupBtn', 'restoreBtn', 'restoreInput',
@@ -115,6 +146,27 @@
     };
   }
 
+  /** 🔧 정비 기록 — 항목 하나 + 날짜 + (주행거리·비용·정비소·메모·사진) 전부 선택 */
+  function normalizeMaint(i) {
+    const src = i || {};
+    const odoRaw = src.odo;
+    const odo = (odoRaw === 0 || odoRaw) && String(odoRaw).trim() !== '' ? Math.max(0, Math.round(Number(odoRaw) || 0)) : null;
+    const item = String(src.item || '').trim().slice(0, 40);
+    return {
+      id: src.id || `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+      vehicle: VEH_IDS.includes(src.vehicle) ? src.vehicle : 'bmw',
+      item: item || '정비',
+      date: /^\d{4}-\d{2}-\d{2}$/.test(src.date || '') ? src.date : todayISO(),
+      odo,
+      cost: Math.max(0, Math.round(Number(src.cost) || 0)),
+      station: String(src.station || '').trim(),
+      memo: String(src.memo || '').trim(),
+      photos: Array.isArray(src.photos) ? src.photos.filter((p) => typeof p === 'string' && p).slice(0, 2) : [],
+      createdAt: Number(src.createdAt) || Date.now(),
+      updatedAt: Number(src.updatedAt) || Date.now(),
+    };
+  }
+
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
@@ -122,14 +174,21 @@
       const data = JSON.parse(raw);
       const list = Array.isArray(data) ? data : (data && data.items) || [];
       state.items = list.filter((i) => i && i.date).map(normalize);
+      const maint = Array.isArray(data) ? [] : (data && data.maint) || [];
+      state.maint = maint.filter((i) => i && i.date).map(normalizeMaint);
     } catch (err) {
-      console.warn('저장된 주유 기록을 읽지 못했어요', err);
+      console.warn('저장된 기록을 읽지 못했어요', err);
     }
+  }
+
+  /** 차량이 지금 모드에서 기록을 가졌는지 (빈 목록 안내 문구용) */
+  function hasAnyRecord() {
+    return state.mode === 'maint' ? state.maint.length > 0 : state.items.length > 0;
   }
 
   function save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ version: VERSION, items: state.items }));
+      localStorage.setItem(KEY, JSON.stringify({ version: VERSION, items: state.items, maint: state.maint }));
       return true;
     } catch (err) {
       toast('저장 공간이 가득 찼어요. 사진을 줄이거나 백업 후 정리해 주세요.');
@@ -223,6 +282,135 @@
     }
   }
 
+  /* ── 정비 (🔧) ───────────────────────── */
+  const sortMaintDesc = (list) => list.slice().sort((a, b) => (
+    String(b.date).localeCompare(String(a.date)) || (b.createdAt - a.createdAt)
+  ));
+
+  function maintOf(vehicle) {
+    const list = vehicle === 'all' ? state.maint : state.maint.filter((e) => e.vehicle === vehicle);
+    return sortMaintDesc(list);
+  }
+
+  function maintSummaryFor(vehicle) {
+    const list = maintOf(vehicle);
+    const now = new Date();
+    const ym = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
+    const y = String(now.getFullYear());
+    const inMonth = list.filter((e) => e.date.slice(0, 7) === ym);
+    const inYear = list.filter((e) => e.date.slice(0, 4) === y);
+    return {
+      monthTotal: inMonth.reduce((s, e) => s + e.cost, 0),
+      yearTotal: inYear.reduce((s, e) => s + e.cost, 0),
+      monthCount: inMonth.length,
+      count: list.length,
+      latest: list[0] || null,
+    };
+  }
+
+  /** 주요 항목별 마지막 정비 — 칩에 한 줄로 보여 준다 */
+  function keyItemsFor(vehicle) {
+    const list = maintOf(vehicle);
+    const names = MAINT_ITEMS.slice();
+    if (vehicle === 'bmw' || (vehicle === 'all' && list.some((e) => e.item === DIESEL_ITEM))) {
+      names.push(DIESEL_ITEM);
+    }
+    return names.map((name) => ({ name, last: list.find((e) => e.item === name) || null }));
+  }
+
+  function renderMaintSummary() {
+    const s = maintSummaryFor(state.vehicle);
+    els.mSumPill.textContent = state.vehicle === 'all' ? '전체' : VEH[state.vehicle].name;
+    els.mSumMonth.textContent = Math.round(s.monthTotal).toLocaleString('ko-KR');
+    els.mSumMonthMeta.textContent = s.count === 0
+      ? '아직 기록이 없어요'
+      : (s.monthCount ? `${s.monthCount}건` : '이번 달엔 없어요');
+    els.mSumYear.textContent = won(s.yearTotal);
+    if (s.latest) {
+      els.mSumLast.textContent = s.latest.item;
+      els.mSumLastCaption.textContent = `${prettyDate(s.latest.date)}${s.latest.odo != null ? ` · ${s.latest.odo.toLocaleString('ko-KR')}km` : ''}`;
+    } else {
+      els.mSumLast.textContent = '—';
+      els.mSumLastCaption.textContent = '기록 없음';
+    }
+  }
+
+  function renderKeyItems() {
+    els.maintKeyScope.textContent = state.vehicle === 'all' ? '전체' : VEH[state.vehicle].name;
+    els.maintKeyGrid.innerHTML = keyItemsFor(state.vehicle).map(({ name, last }) => {
+      const value = last
+        ? `${plainDate(last.date)}${last.odo != null ? ` · ${last.odo.toLocaleString('ko-KR')}km` : ''}`
+        : '기록 없음';
+      return `<button type="button" class="key-item${last ? '' : ' is-empty'}" data-item="${esc(name)}" aria-label="${esc(name)} ${esc(value)} — 정비 기록 추가">
+        <span class="key-name">${esc(itemIcon(name))} ${esc(name)}</span>
+        <span class="key-last">${esc(value)}</span>
+      </button>`;
+    }).join('');
+  }
+
+  function maintCardHTML(e) {
+    const v = VEH[e.vehicle];
+    const meta = [prettyDate(e.date), e.station].filter(Boolean).join(' · ');
+    const sub = [
+      e.odo != null ? `<span class="muted">누적 ${e.odo.toLocaleString('ko-KR')}km</span>` : '',
+      e.photos.length ? `<span class="cam">📷 ${e.photos.length}</span>` : '',
+    ].filter(Boolean).join('<span class="dot">·</span>');
+
+    return `<li class="entry maint-entry" data-id="${esc(e.id)}" data-vehicle="${esc(e.vehicle)}">
+      <button type="button" class="entry-btn" data-mopen="${esc(e.id)}" aria-label="${esc(v.name)} ${esc(e.item)} ${esc(prettyDate(e.date))} 정비 기록 상세 보기">
+        <div class="entry-main">
+          <div class="entry-top">
+            <span class="maint-badge">${esc(itemIcon(e.item))} ${esc(e.item)}</span>
+            <span class="veh-name">${esc(v.name)}</span>
+          </div>
+          <p class="entry-meta">${esc(meta)}</p>
+          ${sub ? `<p class="entry-sub">${sub}</p>` : ''}
+          ${e.memo ? `<p class="entry-memo">${esc(e.memo)}</p>` : ''}
+        </div>
+        <div class="entry-right">
+          <strong class="entry-amount${e.cost > 0 ? '' : ' is-empty'}">${e.cost > 0 ? esc(won(e.cost)) : '—'}</strong>
+        </div>
+      </button>
+    </li>`;
+  }
+
+  function renderMaintList() {
+    const list = maintOf(state.vehicle);
+    const groups = [];
+    list.forEach((e) => {
+      const ym = e.date.slice(0, 7);
+      let g = groups[groups.length - 1];
+      if (!g || g.ym !== ym) {
+        g = { ym, entries: [] };
+        groups.push(g);
+      }
+      g.entries.push(e);
+    });
+
+    els.maintList.innerHTML = groups.map((g) => {
+      const total = g.entries.reduce((s, e) => s + e.cost, 0);
+      const money = total > 0 ? ` · ${won(total)}` : '';
+      return `<li class="month-sep"><span>${esc(monthLabel(g.ym))}</span><em>${g.entries.length}건${esc(money)}</em></li>`
+        + g.entries.map(maintCardHTML).join('');
+    }).join('');
+
+    const scope = state.vehicle === 'all' ? '전체' : VEH[state.vehicle].name;
+    els.maintCount.textContent = `${scope} ${list.length}건`;
+
+    if (list.length === 0) {
+      els.maintEmpty.hidden = false;
+      if (state.maint.length === 0) {
+        els.maintEmptyTitle.textContent = '아직 정비 기록이 없어요';
+        els.maintEmptyDesc.innerHTML = '엔진오일·타이어처럼 자주 챙기는 항목을<br>아래 <b>정비 기록</b> 버튼으로 남겨 보세요.';
+      } else {
+        els.maintEmptyTitle.textContent = '이 차의 정비 기록이 아직 없어요';
+        els.maintEmptyDesc.innerHTML = '<b>정비 기록</b> 버튼으로 첫 기록을 남겨 보세요.';
+      }
+    } else {
+      els.maintEmpty.hidden = true;
+    }
+  }
+
   /* ── 목록 ───────────────────────── */
   function filtered() {
     const q = state.q.trim().toLowerCase();
@@ -244,7 +432,7 @@
       e.photos.length ? `<span class="cam">📷 ${e.photos.length}</span>` : '',
     ].filter(Boolean).join('<span class="dot">·</span>');
 
-    return `<li class="entry" data-id="${esc(e.id)}" data-vehicle="${esc(e.vehicle)}">
+    return `<li class="entry fuel-entry" data-id="${esc(e.id)}" data-vehicle="${esc(e.vehicle)}">
       <button type="button" class="entry-btn" data-open="${esc(e.id)}" aria-label="${esc(v.name)} ${esc(prettyDate(e.date))} 주유 ${esc(won(e.amount))} 상세 보기">
         <div class="entry-main">
           <div class="entry-top">
@@ -314,10 +502,27 @@
     });
   }
 
+  function renderMode() {
+    $$('#modeTabs button').forEach((b) => {
+      b.setAttribute('aria-selected', b.dataset.mode === state.mode ? 'true' : 'false');
+    });
+    const isFuel = state.mode === 'fuel';
+    els.fuelPane.hidden = !isFuel;
+    els.maintPane.hidden = isFuel;
+    els.summaryCard.hidden = !isFuel;
+    els.maintSummaryCard.hidden = isFuel;
+    els.addBtnLabel.textContent = isFuel ? '주유 기록' : '정비 기록';
+    document.documentElement.dataset.mode = state.mode;
+  }
+
   function render() {
     renderFilters();
+    renderMode();
     renderSummary();
+    renderMaintSummary();
+    renderKeyItems();
     renderList();
+    renderMaintList();
   }
 
   /* ── 토스트 ───────────────────────── */
@@ -343,7 +548,7 @@
      열 때 스크롤 위치를 저장하고 body를 fixed로 잠가 배경이 흔들리지 않게 한다.
      여러 창이 겹쳐 열려도 마지막 창이 닫힐 때만 원래 위치로 돌아간다. */
   let lockedScrollY = null;
-  const MODAL_KEYS = ['addWrap', 'detailWrap', 'moreWrap', 'confirmWrap', 'zoomWrap'];
+  const MODAL_KEYS = ['addWrap', 'maintWrap', 'detailWrap', 'moreWrap', 'confirmWrap', 'zoomWrap'];
 
   function lockBody() {
     const anyOpen = MODAL_KEYS.some((k) => els[k] && !els[k].hidden);
@@ -416,28 +621,35 @@
   }
 
   function renderPhotoGrid() {
-    if (!form) return;
-    const cells = form.photos.map((src, idx) => `
-      <div class="photo-cell">
-        <button type="button" class="photo" data-photo="${idx}" aria-label="첨부 사진 ${idx + 1} 크게 보기">
-          <img src="${src}" alt="첨부 사진 ${idx + 1}">
-        </button>
-        <button type="button" class="photo-del" data-remove="${idx}" aria-label="첨부 사진 ${idx + 1} 빼기">×</button>
-      </div>`).join('');
-    const add = form.photos.length < 2
-      ? '<button type="button" class="photo-add" id="photoAdd"><span aria-hidden="true">＋</span><small>사진 추가</small></button>'
-      : '';
-    els.photoGrid.innerHTML = cells + add;
+    els.photoGrid.innerHTML = photoGridMarkup(form ? form.photos : [], 'data-photo', 'data-remove', 'photoAdd');
   }
 
-  async function handlePhotoFiles(files) {
-    if (!form) return;
+  function renderMaintPhotos() {
+    els.maintPhotoGrid.innerHTML = photoGridMarkup(mform ? mform.photos : [], 'data-mphoto', 'data-mremove', 'maintPhotoAdd');
+  }
+
+  /** 사진 칸 markup (주유·정비 공통) */
+  function photoGridMarkup(photos, viewAttr, delAttr, addId) {
+    const cells = photos.map((src, idx) => `
+      <div class="photo-cell">
+        <button type="button" class="photo" ${viewAttr}="${idx}" aria-label="첨부 사진 ${idx + 1} 크게 보기">
+          <img src="${src}" alt="첨부 사진 ${idx + 1}">
+        </button>
+        <button type="button" class="photo-del" ${delAttr}="${idx}" aria-label="첨부 사진 ${idx + 1} 빼기">×</button>
+      </div>`).join('');
+    const add = photos.length < 2
+      ? `<button type="button" class="photo-add" id="${addId}"><span aria-hidden="true">＋</span><small>사진 추가</small></button>`
+      : '';
+    return cells + add;
+  }
+
+  async function addPhotoFiles(files, photos, onChange) {
     const list = Array.from(files || []);
     if (!list.length) return;
-    const room = 2 - form.photos.length;
+    const room = 2 - photos.length;
     if (room <= 0) {
       toast('사진은 2장까지 붙일 수 있어요');
-      els.photoInput.value = '';
+      onChange();
       return;
     }
     const use = list.slice(0, room);
@@ -447,14 +659,29 @@
       if (!String(file.type || '').startsWith('image/')) { failed += 1; continue; }
       try {
         const data = await compressImage(file);
-        if (form.photos.length < 2) form.photos.push(data);
+        if (photos.length < 2) photos.push(data);
       } catch (err) {
         failed += 1;
       }
     }
     if (failed) toast('사진을 읽지 못했어요. 다른 사진으로 해 주세요.');
-    renderPhotoGrid();
-    els.photoInput.value = '';
+    onChange();
+  }
+
+  async function handlePhotoFiles(files) {
+    if (!form) return;
+    await addPhotoFiles(files, form.photos, () => {
+      renderPhotoGrid();
+      els.photoInput.value = '';
+    });
+  }
+
+  async function handleMaintPhotos(files) {
+    if (!mform) return;
+    await addPhotoFiles(files, mform.photos, () => {
+      renderMaintPhotos();
+      els.maintPhotoInput.value = '';
+    });
   }
 
   function openZoom(src) {
@@ -598,6 +825,7 @@
     hideToast();
     const entry = id ? state.items.find((e) => e.id === id) : null;
     if (!els.detailWrap.hidden) closeDetail();
+    if (!els.maintWrap.hidden) closeMaintForm();
 
     form = blankForm();
     if (entry) {
@@ -699,12 +927,127 @@
     });
   }
 
+  /* ── 정비 입력 폼 ───────────────────────── */
+  function blankMaintForm() {
+    return {
+      editing: null,
+      vehicle: state.vehicle === 'all' ? 'bmw' : state.vehicle,
+      item: '',
+      photos: [],
+    };
+  }
+
+  function renderMaintItemChips() {
+    const names = MAINT_ITEMS.slice();
+    if (mform && mform.vehicle === 'bmw') names.push(DIESEL_ITEM);
+    els.maintItemChips.innerHTML = names.map((name) => (
+      `<button type="button" data-item="${esc(name)}" aria-pressed="${mform && mform.item === name ? 'true' : 'false'}">${esc(itemIcon(name))} ${esc(name)}</button>`
+    )).join('');
+  }
+
+  function syncMaintVehiclePick() {
+    $$('#maintVehicleSeg button').forEach((b) => {
+      b.setAttribute('aria-selected', b.dataset.vehicle === mform.vehicle ? 'true' : 'false');
+    });
+  }
+
+  function renderMaintShopChips() {
+    const recent = state.maint.slice().sort((a, b) => (b.updatedAt - a.updatedAt)).map((e) => e.station).filter(Boolean);
+    const uniq = [];
+    recent.forEach((s) => { if (!uniq.includes(s) && uniq.length < 5) uniq.push(s); });
+    els.maintShopChips.innerHTML = uniq.map((s) => (
+      `<button type="button" data-shop="${esc(s)}">${esc(s)}</button>`
+    )).join('');
+  }
+
+  function openMaintForm(id = null, presetItem = '') {
+    hideToast();
+    if (!els.addWrap.hidden) closeForm();
+    if (!els.detailWrap.hidden) closeDetail();
+
+    const rec = id ? state.maint.find((e) => e.id === id) : null;
+    mform = blankMaintForm();
+    if (rec) {
+      mform.editing = rec.id;
+      mform.vehicle = rec.vehicle;
+      mform.item = rec.item;
+      mform.photos = rec.photos.slice(0, 2);
+    } else if (presetItem) {
+      mform.item = presetItem;
+    }
+
+    els.maintTitle.textContent = rec ? '정비 기록 수정' : '정비 기록 추가';
+    els.mDate.value = rec ? rec.date : todayISO();
+    els.mItem.value = mform.item;
+    els.mOdo.value = rec && rec.odo != null ? rec.odo.toLocaleString('ko-KR') : '';
+    els.mCost.value = rec && rec.cost > 0 ? rec.cost.toLocaleString('ko-KR') : '';
+    els.mShop.value = rec ? rec.station : '';
+    els.mMemo.value = rec ? rec.memo : '';
+
+    syncMaintVehiclePick();
+    renderMaintItemChips();
+    renderMaintShopChips();
+    renderMaintPhotos();
+
+    els.maintWrap.hidden = false;
+    lockBody();
+    els.maintBody.scrollTop = 0;
+  }
+
+  function closeMaintForm() {
+    els.maintWrap.hidden = true;
+    mform = null;
+    els.maintPhotoInput.value = '';
+    lockBody();
+  }
+
+  function saveMaint() {
+    if (!mform) return;
+    const item = (els.mItem.value || '').trim().slice(0, 40);
+    if (!item) { toast('정비 항목을 골라 주세요'); els.mItem.focus(); return; }
+    const date = els.mDate.value;
+    if (!date) { toast('날짜를 골라 주세요'); els.mDate.focus(); return; }
+
+    const odoText = digits(els.mOdo.value);
+    const costText = digits(els.mCost.value);
+    const base = mform.editing ? state.maint.find((e) => e.id === mform.editing) : null;
+    const rec = normalizeMaint({
+      ...(base || {}),
+      id: base ? base.id : undefined,
+      vehicle: mform.vehicle,
+      item,
+      date,
+      odo: odoText ? Number(odoText) : null,
+      cost: costText ? Number(costText) : 0,
+      station: els.mShop.value.trim(),
+      memo: els.mMemo.value.trim(),
+      photos: mform.photos.slice(0, 2),
+      createdAt: base ? base.createdAt : Date.now(),
+      updatedAt: Date.now(),
+    });
+
+    const prev = state.maint.slice();
+    if (base) state.maint = state.maint.map((e) => (e.id === base.id ? rec : e));
+    else state.maint = state.maint.concat(rec);
+    if (!save()) { state.maint = prev; render(); return; }
+    closeMaintForm();
+
+    if (state.vehicle !== 'all' && state.vehicle !== rec.vehicle) state.vehicle = rec.vehicle;
+    render();
+    toast(base ? '수정했어요' : '정비 기록을 저장했어요');
+    requestAnimationFrame(() => {
+      const card = document.querySelector(`.maint-entry[data-id="${rec.id}"]`);
+      if (card) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }
+
   /* ── 상세 ───────────────────────── */
   function openDetail(id) {
     hideToast();
     const e = state.items.find((it) => it.id === id);
     if (!e) return;
     state.detailId = id;
+    state.detailKind = 'fuel';
     const v = VEH[e.vehicle];
     const chip = changeChip(priceDiff(e));
 
@@ -750,17 +1093,96 @@
     lockBody();
   }
 
+  /** 같은 차·같은 항목의 직전 정비 */
+  function prevSameItem(e) {
+    const list = maintOf(e.vehicle);
+    const idx = list.findIndex((it) => it.id === e.id);
+    if (idx < 0) return null;
+    for (let i = idx + 1; i < list.length; i += 1) {
+      if (list[i].item === e.item) return list[i];
+    }
+    return null;
+  }
+
+  function maintGapSentence(e) {
+    const prev = prevSameItem(e);
+    if (prev && e.odo != null && prev.odo != null && e.odo >= prev.odo) {
+      return `지난 ${e.item}(${plainDate(prev.date)}) 이후 ${(e.odo - prev.odo).toLocaleString('ko-KR')}km 달렸어요`;
+    }
+    if (prev) return `지난 ${e.item}은 ${plainDate(prev.date)}에 남겼어요`;
+    return `이 차의 첫 ${e.item} 기록이에요`;
+  }
+
+  function openMaintDetail(id) {
+    hideToast();
+    const e = state.maint.find((it) => it.id === id);
+    if (!e) return;
+    state.detailId = id;
+    state.detailKind = 'maint';
+    const v = VEH[e.vehicle];
+
+    const numRows = [];
+    if (e.odo != null) {
+      numRows.push(`<div class="num-row"><span class="num-k">누적 주행거리</span><strong class="num-v">${e.odo.toLocaleString('ko-KR')}<small>km</small></strong></div>`);
+    }
+    if (e.cost > 0) {
+      numRows.push(`<div class="num-row"><span class="num-k">비용</span><strong class="num-v">${Math.round(e.cost).toLocaleString('ko-KR')}<small>원</small></strong></div>`);
+    }
+
+    const infoRows = [`<div><dt>정비소</dt><dd>${esc(e.station || '—')}</dd></div>`];
+    if (e.memo) infoRows.push(`<div><dt>메모</dt><dd>${esc(e.memo)}</dd></div>`);
+
+    const photos = e.photos.length
+      ? `<div class="detail-photos">${e.photos.map((src, idx) => `
+          <button type="button" class="${e.photos.length === 1 ? 'solo' : ''}" data-zoom="${idx}" aria-label="사진 ${idx + 1} 크게 보기">
+            <img src="${src}" alt="첨부 사진 ${idx + 1}">
+          </button>`).join('')}</div>
+        <p class="field-hint">사진을 누르면 크게 볼 수 있어요.</p>`
+      : '';
+
+    els.detailName.textContent = '정비 기록';
+    els.detailBody.innerHTML = `
+      <div class="detail-top"><span class="maint-badge">${esc(itemIcon(e.item))} ${esc(e.item)}</span><span class="fuel ${v.fuelKey}">${esc(v.fuel)}</span></div>
+      <h3 class="detail-veh">${esc(v.name)}</h3>
+      <p class="detail-sub">${esc(fullDate(e.date))}${e.station ? ` · ${esc(e.station)}` : ''}</p>
+      <div class="detail-amount"><strong>${e.cost > 0 ? Math.round(e.cost).toLocaleString('ko-KR') : '—'}</strong>${e.cost > 0 ? '<span>원</span>' : '<span>비용 없이 기록</span>'}</div>
+      <p class="detail-change">${esc(maintGapSentence(e))}</p>
+      ${numRows.length ? `<div class="num-card">${numRows.join('')}</div>` : ''}
+      <dl class="info">${infoRows.join('')}</dl>
+      ${photos}
+    `;
+    els.detailBody.dataset.id = e.id;
+    els.detailWrap.hidden = false;
+    lockBody();
+    els.detailBody.scrollTop = 0;
+  }
+
   async function deleteCurrent() {
     const id = state.detailId;
-    const e = state.items.find((it) => it.id === id);
+    if (!id) return;
+    const isMaint = state.detailKind === 'maint';
+    const e = isMaint ? state.maint.find((it) => it.id === id) : state.items.find((it) => it.id === id);
     if (!e) return;
     const ok = await askConfirm({
-      title: '이 주유 기록을 지울까요?',
-      desc: `${fullDate(e.date)} · ${won(e.amount)}<br>사진과 메모도 함께 사라져요. 되돌릴 수 없어요.`,
+      title: isMaint ? '이 정비 기록을 지울까요?' : '이 주유 기록을 지울까요?',
+      desc: isMaint
+        ? `${fullDate(e.date)} · ${esc(e.item)}${e.cost > 0 ? ` · ${won(e.cost)}` : ''}<br>사진과 메모도 함께 사라져요. 되돌릴 수 없어요.`
+        : `${fullDate(e.date)} · ${won(e.amount)}<br>사진과 메모도 함께 사라져요. 되돌릴 수 없어요.`,
       ok: '삭제',
       tone: 'danger',
     });
     if (!ok) return;
+
+    if (isMaint) {
+      const prev = state.maint.slice();
+      state.maint = state.maint.filter((it) => it.id !== id);
+      if (!save()) { state.maint = prev; render(); return; }
+      closeDetail();
+      render();
+      toast('삭제했어요');
+      return;
+    }
+
     const prev = state.items.slice();
     state.items = state.items.filter((it) => it.id !== id);
     if (!save()) { state.items = prev; render(); return; }
@@ -772,11 +1194,12 @@
   /* ── 백업·복원 ───────────────────────── */
   function openMore() {
     hideToast();
-    const photos = state.items.reduce((s, e) => s + e.photos.length, 0);
+    const photos = state.items.reduce((s, e) => s + e.photos.length, 0)
+      + state.maint.reduce((s, e) => s + e.photos.length, 0);
     let bytes = 0;
-    try { bytes = new Blob([JSON.stringify({ version: VERSION, items: state.items })]).size; } catch (e) { bytes = 0; }
+    try { bytes = new Blob([JSON.stringify({ version: VERSION, items: state.items, maint: state.maint })]).size; } catch (e) { bytes = 0; }
     const kb = bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
-    els.moreInfo.textContent = `기록 ${state.items.length}건 · 사진 ${photos}장 · 저장 용량 약 ${kb}`;
+    els.moreInfo.textContent = `기록 ${state.items.length}건 · 정비 ${state.maint.length}건 · 사진 ${photos}장 · 저장 용량 약 ${kb}`;
     els.moreWrap.hidden = false;
     lockBody();
   }
@@ -787,6 +1210,7 @@
       version: VERSION,
       exportedAt: new Date().toISOString(),
       items: state.items,
+      maint: state.maint,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -811,13 +1235,15 @@
       toast('백업 파일을 읽을 수 없어요');
       return;
     }
-    const list = Array.isArray(data) ? data : (data && data.items);
-    if (!Array.isArray(list)) {
+    const rawItems = Array.isArray(data) ? data : (data && data.items);
+    const rawMaint = Array.isArray(data) ? [] : (data && data.maint);
+    if (!Array.isArray(rawItems) && !Array.isArray(rawMaint)) {
       toast('백업 파일이 아니에요');
       return;
     }
-    const clean = list.filter((i) => i && i.date).map(normalize);
-    if (!clean.length) {
+    const clean = Array.isArray(rawItems) ? rawItems.filter((i) => i && i.date).map(normalize) : [];
+    const cleanMaint = Array.isArray(rawMaint) ? rawMaint.filter((i) => i && i.date).map(normalizeMaint) : [];
+    if (!clean.length && !cleanMaint.length) {
       toast('불러올 기록이 없어요');
       return;
     }
@@ -825,17 +1251,23 @@
     els.moreWrap.hidden = true;
     lockBody();
     const ok = await askConfirm({
-      title: `백업 ${clean.length}건을 불러올까요?`,
+      title: cleanMaint.length
+        ? `백업 주유 ${clean.length}건 · 정비 ${cleanMaint.length}건을 불러올까요?`
+        : `백업 ${clean.length}건을 불러올까요?`,
       desc: '지금 기록은 백업에 있는 내용으로 바뀌어요.',
       ok: '불러오기',
     });
     if (!ok) return;
 
     const prev = state.items.slice();
+    const prevMaint = state.maint.slice();
     state.items = clean;
-    if (!save()) { state.items = prev; render(); return; }
+    state.maint = cleanMaint;
+    if (!save()) { state.items = prev; state.maint = prevMaint; render(); return; }
     render();
-    toast(`${clean.length}건을 불러왔어요`);
+    toast(cleanMaint.length
+      ? `${clean.length}건 · 정비 ${cleanMaint.length}건을 불러왔어요`
+      : `${clean.length}건을 불러왔어요`);
   }
 
   /* ── 예시 ───────────────────────── */
@@ -857,8 +1289,19 @@
 
   /* ── 이벤트 ───────────────────────── */
   function bindEvents() {
-    els.addBtn.addEventListener('click', () => openForm());
+    els.addBtn.addEventListener('click', () => {
+      if (state.mode === 'maint') openMaintForm();
+      else openForm();
+    });
     els.exampleBtn.addEventListener('click', seedExample);
+
+    els.modeTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-mode]');
+      if (!btn || btn.dataset.mode === state.mode) return;
+      state.mode = btn.dataset.mode;
+      hideToast();
+      render();
+    });
 
     els.vehicleTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-vehicle]');
@@ -870,6 +1313,16 @@
     els.entryList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-open]');
       if (btn) openDetail(btn.dataset.open);
+    });
+
+    els.maintList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-mopen]');
+      if (btn) openMaintDetail(btn.dataset.mopen);
+    });
+
+    els.maintKeyGrid.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-item]');
+      if (btn) openMaintForm(null, btn.dataset.item);
     });
 
     let searchTimer = null;
@@ -926,17 +1379,77 @@
     });
     els.photoInput.addEventListener('change', (e) => handlePhotoFiles(e.target.files));
 
+    // 정비 시트
+    els.maintClose.addEventListener('click', closeMaintForm);
+    els.maintSave.addEventListener('click', saveMaint);
+
+    els.maintVehicleSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-vehicle]');
+      if (!btn || !mform) return;
+      mform.vehicle = btn.dataset.vehicle;
+      syncMaintVehiclePick();
+      renderMaintItemChips();
+    });
+
+    els.maintItemChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-item]');
+      if (!btn || !mform) return;
+      mform.item = btn.dataset.item;
+      els.mItem.value = mform.item;
+      renderMaintItemChips();
+    });
+
+    els.mItem.addEventListener('input', (e) => {
+      if (!mform) return;
+      mform.item = e.target.value;
+      renderMaintItemChips();
+    });
+
+    els.mOdo.addEventListener('input', (e) => {
+      const v = digits(e.target.value);
+      e.target.value = v ? Number(v).toLocaleString('ko-KR') : '';
+    });
+
+    els.mCost.addEventListener('input', (e) => {
+      const v = digits(e.target.value);
+      e.target.value = v ? Number(v).toLocaleString('ko-KR') : '';
+    });
+
+    els.maintShopChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-shop]');
+      if (!btn) return;
+      els.mShop.value = btn.dataset.shop;
+      els.mShop.focus();
+    });
+
+    els.maintPhotoGrid.addEventListener('click', (e) => {
+      if (!mform) return;
+      if (e.target.closest('#maintPhotoAdd')) { els.maintPhotoInput.click(); return; }
+      const del = e.target.closest('[data-mremove]');
+      if (del) {
+        mform.photos.splice(Number(del.dataset.mremove), 1);
+        renderMaintPhotos();
+        return;
+      }
+      const ph = e.target.closest('[data-mphoto]');
+      if (ph) openZoom(mform.photos[Number(ph.dataset.mphoto)]);
+    });
+    els.maintPhotoInput.addEventListener('change', (e) => handleMaintPhotos(e.target.files));
+
     // 상세
     els.detailClose.addEventListener('click', closeDetail);
     els.detailEdit.addEventListener('click', () => {
       const id = state.detailId;
-      if (id) openForm(id);
+      if (!id) return;
+      if (state.detailKind === 'maint') openMaintForm(id);
+      else openForm(id);
     });
     els.detailDelete.addEventListener('click', deleteCurrent);
     els.detailBody.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-zoom]');
       if (!btn) return;
-      const entry = state.items.find((it) => it.id === state.detailId);
+      const pool = state.detailKind === 'maint' ? state.maint : state.items;
+      const entry = pool.find((it) => it.id === state.detailId);
       if (entry) openZoom(entry.photos[Number(btn.dataset.zoom)]);
     });
 
@@ -964,11 +1477,12 @@
       if (e.target === els.confirmWrap) resolveConfirm(false);
     });
 
-    ['addWrap', 'detailWrap', 'moreWrap'].forEach((key) => {
+    ['addWrap', 'detailWrap', 'moreWrap', 'maintWrap'].forEach((key) => {
       els[key].addEventListener('click', (e) => {
         if (e.target !== els[key]) return;
         if (key === 'addWrap') closeForm();
         else if (key === 'detailWrap') closeDetail();
+        else if (key === 'maintWrap') closeMaintForm();
         else { els.moreWrap.hidden = true; lockBody(); }
       });
     });
@@ -979,6 +1493,7 @@
       if (!els.confirmWrap.hidden) { resolveConfirm(false); return; }
       if (!els.moreWrap.hidden) { els.moreWrap.hidden = true; lockBody(); return; }
       if (!els.detailWrap.hidden) { closeDetail(); return; }
+      if (!els.maintWrap.hidden) { closeMaintForm(); return; }
       if (!els.addWrap.hidden) closeForm();
     });
   }
@@ -1002,10 +1517,16 @@
     version: VERSION,
     storageKey: KEY,
     vehicles: VEHICLES,
+    maintItems: MAINT_ITEMS,
     get items() { return state.items; },
+    get maint() { return state.maint; },
+    get mode() { return state.mode; },
     get filter() { return { vehicle: state.vehicle, q: state.q }; },
     get form() { return form; },
+    get mform() { return mform; },
     summary: (vehicle) => summaryFor(vehicle || state.vehicle),
+    maintSummary: (vehicle) => maintSummaryFor(vehicle || state.vehicle),
+    keyItems: (vehicle) => keyItemsFor(vehicle || state.vehicle),
     priceDiff: (id) => {
       const e = state.items.find((it) => it.id === id);
       return e ? priceDiff(e) : null;
