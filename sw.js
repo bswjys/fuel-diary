@@ -1,16 +1,18 @@
-/* 주유일기 · 오프라인 캐시 (v4, 주유+정비)
+/* 주유일기 · 오프라인 캐시 (v5, 주유+정비)
  *  - HTML·코드: 네트워크 우선 → 오프라인일 때만 캐시 (새 HTML + 옛 JS 섞임 방지)
  *  - 아이콘·manifest: 캐시 우선
  */
-const CACHE = 'fuel-diary-v4';
-const VERSION = '4';
+const CACHE = 'fuel-diary-v5';
+const VERSION = '5';
 const ASSETS = [
   './',
   './index.html',
   './styles.css?v=' + VERSION,
   './app.js?v=' + VERSION,
+  './crop.js?v=' + VERSION,
   './styles.css',
   './app.js',
+  './crop.js',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
@@ -19,7 +21,7 @@ const ASSETS = [
   './apple-touch-icon.png',
 ];
 
-const isCode = (path) => /\/app\.js$/.test(path) || /\/styles\.css$/.test(path);
+const isCode = (path) => /\/app\.js$/.test(path) || /\/crop\.js$/.test(path) || /\/styles\.css$/.test(path);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -64,7 +66,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (isCode(url.pathname)) {
-    const key = /\/app\.js$/.test(url.pathname) ? './app.js' : './styles.css';
+    const key = /\/app\.js$/.test(url.pathname) ? './app.js'
+      : (/\/crop\.js$/.test(url.pathname) ? './crop.js' : './styles.css');
     event.respondWith(networkFirst(req, key));
     return;
   }

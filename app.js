@@ -1,7 +1,7 @@
-/* 주유일기 · 주유 + 정비 기록 (v2)
+/* 주유일기 · 주유 + 정비 기록 (v3)
  *  - 두 대(BMW 520d 디젤 / 그랑 콜레오스 휘발유)의 주유 기록을 localStorage 한 곳에 저장
  *  - 금액 · 주유량 · 단가 중 두 칸을 적으면 나머지 한 칸을 자동 계산
- *  - 사진은 canvas 로 900px 이하 JPEG 압축 후 저장 (최대 2장)
+ *  - 사진은 고를 때 자르기(크롭) 모달을 거쳐 canvas 로 900px 이하 JPEG 압축 후 저장 (최대 2장)
  *  - 이번 달 / 올해 주유비, 최근 단가와 직전 주유 대비 등락
  *  - 🔧 정비 탭: 엔진오일·타이어 같은 대중적인 항목을 칩으로 골라 날짜·km·비용만 적는 심플 기록
  *    (차량별 이번 달/올해 정비비, 항목별 마지막 정비 한눈에)
@@ -10,7 +10,7 @@
   'use strict';
 
   const KEY = 'fueldiary.v1';
-  const VERSION = 2;
+  const VERSION = 3;
 
   const VEHICLES = [
     { id: 'bmw', name: 'BMW 520d', fuel: '디젤', fuelKey: 'diesel' },
@@ -654,8 +654,14 @@
     }
     const use = list.slice(0, room);
     if (list.length > room) toast(`사진은 2장까지라 ${room}장만 넣었어요`);
+
+    // 고른 사진마다 자르기 모달을 거친다 (원본 그대로 / 자르기 적용)
+    const picked = (window.CropKit && window.CropKit.open)
+      ? await window.CropKit.open(use)
+      : use;
+
     let failed = 0;
-    for (const file of use) {
+    for (const file of picked) {
       if (!String(file.type || '').startsWith('image/')) { failed += 1; continue; }
       try {
         const data = await compressImage(file);
